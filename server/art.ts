@@ -113,6 +113,23 @@ function fits(c: Pick<Candidate, "artist" | "artists" | "title">, meta: Pick<Tra
 
 type ArtLead = { url: string; source: SourceId; label: string }
 
+/** How much a hit's first release is something other than the artist's own recording. */
+function otherRelease(c: Candidate) {
+  const first = c.releases?.[0]
+  if (!first) return 0
+  return first.kind === "compilation" || first.kind === "dj-mix" || first.kind === "other" || first.own === false ? 1 : 0
+}
+
+/** The Cover Art Archive addresses for the release Dubplate chose, best first. */
+function chosenReleaseArtwork(track: Track): ArtLead[] {
+  // A chosen release only lives on the decision; the final name carries none.
+  const release = track.decision?.release?.release
+  if (!release || release.source !== "musicbrainz" || !release.id) return []
+  const leads: ArtLead[] = [{ url: `https://coverartarchive.org/release/${release.id}/front-1200`, source: "musicbrainz", label: "Cover Art Archive" }]
+  if (release.groupId) leads.push({ url: `https://coverartarchive.org/release-group/${release.groupId}/front-1200`, source: "musicbrainz", label: "Cover Art Archive" })
+  return leads
+}
+
 /** Artwork URLs from the candidates that back the decision, best first. */
 export function artworkCandidates(track: Track): ArtLead[] {
   const meta = track.final ?? track.decision
@@ -121,14 +138,32 @@ export function artworkCandidates(track: Track): ArtLead[] {
   const hits = clusters
     .flatMap((cl) => cl.candidates)
     .filter((c) => c.artwork && (!meta?.title || fits(c, meta)))
-    .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || sourceRank(a.source) - sourceRank(b.source) || (b.sourceScore ?? 0) - (a.sourceScore ?? 0))
-  const seen = new Set<string>()
+    // A hit whose first release is a compilation, a DJ mix or somebody else's goes
+    // last: its cover is that release's, not this track's.
+    .sort(
+      (a, b) =>
+        Number(!!b.pinned) - Number(!!a.pinned) ||
+        otherRelease(a) - otherRelease(b) ||
+        sourceRank(a.source) - sourceRank(b.source) ||
+        (b.sourceScore ?? 0) - (a.sourceScore ?? 0),
+    )
+
   const out: ArtLead[] = []
-  for (const c of hits) {
-    if (seen.has(c.artwork!)) continue
-    seen.add(c.artwork!)
-    out.push({ url: c.artwork!, source: c.source, label: c.sourceLabel })
+  const seen = new Set<string>()
+  const add = (lead: ArtLead) => {
+    if (seen.has(lead.url)) return
+    seen.add(lead.url)
+    out.push(lead)
   }
+  // A pinned hit wins over everything, the chosen release included.
+  for (const c of hits) {
+    if (!c.pinned) break
+    add({ url: c.artwork!, source: c.source, label: c.sourceLabel })
+  }
+  // Then the cover of the release Dubplate actually chose for the track.
+  for (const lead of chosenReleaseArtwork(track)) add(lead)
+  // Then whatever else the sources had, best first.
+  for (const c of hits) add({ url: c.artwork!, source: c.source, label: c.sourceLabel })
   return out
 }
 

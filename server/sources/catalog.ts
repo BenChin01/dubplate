@@ -70,6 +70,23 @@ function mbReleases(r: MbRecording, artists: string[]): ReleaseInfo[] {
   })
 }
 
+/**
+ * The words worth searching a version by: MusicBrainz files the exact version under
+ * a name like "Hold It Down (Osunlade's Diaspora remix)", which the bare title
+ * search buries under other versions. "Osunlade's Diaspora Remix" reads as
+ * "Osunlade Diaspora": the possessive is stripped, single letters and words that
+ * only say "this is a version" carry no search.
+ */
+function versionWords(version: string): string[] {
+  const GENERIC = new Set(["mix", "remix", "version", "edit", "original", "s"])
+  return version
+    .split(/\s+/)
+    .map((w) => w.replace(/['’]s\b/gi, ""))
+    .filter((w) => w.length > 1 && !GENERIC.has(w.toLowerCase()))
+    .map((w) => luceneEscape(w))
+    .filter(Boolean)
+}
+
 export const musicbrainz: SourceAdapter = {
   id: "musicbrainz",
   label: "MusicBrainz",
@@ -79,8 +96,24 @@ export const musicbrainz: SourceAdapter = {
     const parts = [`recording:"${luceneEscape(q.title)}"`]
     if (q.artist) parts.push(`artist:"${luceneEscape(q.artists[0] ?? q.artist)}"`)
     const url = `https://musicbrainz.org/ws/2/recording?query=${enc(parts.join(" AND "))}&fmt=json&limit=8`
+    // The version is asked for first: a tune with many versions can have the one the
+    // file is past the first eight, so its hits come before the bare title's.
+    const words = q.version?.trim() ? versionWords(q.version) : []
+    let versioned: MbRecording[] = []
+    if (words.length) {
+      const versionQuery = enc([...parts, `recording:(${words.join(" ")})`].join(" AND "))
+      versioned = (await httpJson<{ recordings?: MbRecording[] }>(`https://musicbrainz.org/ws/2/recording?query=${versionQuery}&fmt=json&limit=8`, { signal }).catch(() => null))?.recordings ?? []
+    }
     const j = await httpJson<{ recordings?: MbRecording[] }>(url, { signal })
-    return (j?.recordings ?? []).map((r): Candidate => {
+    // The same recording is not counted twice: version hits first, then anything new.
+    const seen = new Set<string>()
+    const recordings: MbRecording[] = []
+    for (const r of [...versioned, ...(j?.recordings ?? [])]) {
+      if (!r.id || seen.has(r.id)) continue
+      seen.add(r.id)
+      recordings.push(r)
+    }
+    return recordings.map((r): Candidate => {
       const credits = r["artist-credit"] ?? []
       const releases = mbReleases(
         r,
