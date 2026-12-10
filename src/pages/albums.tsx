@@ -15,7 +15,7 @@ import { api } from "@/lib/api"
 function AlbumCard({ album, onOpen }: { album: AlbumSummary; onOpen: () => void }) {
   const ready = album.toApprove === 0
   const others = (album.folders ?? 1) - 1
-  const place = others > 1 ? `${album.library} / ${album.folder} and ${others} other folder${others === 1 ? "" : "s"}` : `${album.library} / ${album.folder || "(top of the library)"}`
+  const place = others > 0 ? `${album.library} / ${album.folder} and ${others} other folder${others === 1 ? "" : "s"}` : `${album.library} / ${album.folder || "(top of the library)"}`
   return (
     <li className="bg-card flex gap-3 rounded-2xl border p-3">
       <div className="bg-muted size-20 shrink-0 overflow-hidden rounded-lg border">
