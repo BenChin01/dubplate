@@ -783,6 +783,12 @@ export interface AlbumSummary {
   locked: boolean
   /** a cover to show: one of its tracks' pictures (the one found for it, or the file's own) */
   cover: { trackId: number; which: "current" | "found"; hash: string } | null
+  /** the tracks, when they don't all sit in this one folder (an album put together by its release) */
+  ids?: number[]
+  /** "musicbrainz:<id>" or "discogs:<id>": the release the tracks are matched to */
+  releaseKey?: string
+  /** how many folders the tracks sit in (only when more than one) */
+  folders?: number
 }
 
 /** The metadata a track will be renamed/tagged to. */

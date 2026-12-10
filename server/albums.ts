@@ -28,9 +28,42 @@ import { albumRelease, mbFindAlbum } from "./sources/album-release"
 /** Folders bigger than this are collections, not one record: they're only grouped when a person says so. */
 const MAX_AUTO_TRACKS = 80
 
+/** More tracks than this on one release are a collection, not an album. */
+const MAX_RELEASE_TRACKS = 300
+
 // ---------- finding the albums ----------
 
-type LightRow = { id: number; library_id: number; rel_dir: string; status: string; album: string | null; artist: string | null; locked: number; art_hash: string | null; found_hash: string | null }
+type LightRow = {
+  id: number
+  library_id: number
+  rel_dir: string
+  status: string
+  album: string | null
+  artist: string | null
+  locked: number
+  art_hash: string | null
+  found_hash: string | null
+  /** the release the track's decision chose, or the one its own tags name */
+  rel_source: string | null
+  rel_id: string | null
+  rel_title: string | null
+  rel_artist: string | null
+}
+
+/** The release a track is matched to, as "musicbrainz:<id>" / "discogs:<id>", or null. */
+const relKey = (r: LightRow): string | null =>
+  (r.rel_source === "musicbrainz" || r.rel_source === "discogs") && r.rel_id ? `${r.rel_source}:${r.rel_id}` : null
+
+/** How many of the tracks are still to approve, approved, or cut. */
+function countsOf(list: LightRow[]): { toApprove: number; approved: number; done: number } {
+  const counts = { toApprove: 0, approved: 0, done: 0 }
+  for (const r of list) {
+    if (r.status === "approved") counts.approved++
+    else if (r.status === "done") counts.done++
+    else if (r.status !== "rejected") counts.toApprove++
+  }
+  return counts
+}
 
 /** The album name a track goes by now: what was approved, else what was proposed, else its tag. */
 const ALBUM_SQL = `coalesce(json_extract(t.final_json, '$.album'), json_extract(d.decision_json, '$.album'), json_extract(t.tags_json, '$.album'))`
@@ -66,14 +99,23 @@ function coverOf(list: LightRow[]): AlbumSummary["cover"] {
 }
 
 /**
- * The folders that hold an album: two or more tracks of one record folder, most
- * of them going by one album name, or already kept together.
+ * The albums to approve: the tracks of one record folder that go by one album name
+ * (or are already kept together), and - wherever their files sit - the tracks matched
+ * to one MusicBrainz or Discogs release, which a library of mixed folders never shows
+ * together.
  */
 export function listAlbums(): AlbumSummary[] {
   const rows = getDb()
     .prepare(
       `SELECT t.id, t.library_id, t.rel_dir, t.status, ${ALBUM_SQL} AS album, ${ARTIST_SQL} AS artist,
-              (t.album_json IS NOT NULL) AS locked, json_extract(t.art_json, '$.hash') AS art_hash, json_extract(t.art_found_json, '$.hash') AS found_hash
+              (t.album_json IS NOT NULL) AS locked, json_extract(t.art_json, '$.hash') AS art_hash, json_extract(t.art_found_json, '$.hash') AS found_hash,
+              coalesce(json_extract(d.decision_json, '$.release.release.source'),
+                       CASE WHEN json_extract(t.tags_json, '$.mbReleaseId') IS NOT NULL THEN 'musicbrainz'
+                            WHEN json_extract(t.tags_json, '$.discogsReleaseId') IS NOT NULL THEN 'discogs' END) AS rel_source,
+              coalesce(json_extract(d.decision_json, '$.release.release.id'), json_extract(t.tags_json, '$.mbReleaseId'),
+                       json_extract(t.tags_json, '$.discogsReleaseId')) AS rel_id,
+              json_extract(d.decision_json, '$.release.release.title') AS rel_title,
+              json_extract(d.decision_json, '$.release.release.artist') AS rel_artist
        FROM tracks t LEFT JOIN track_data d ON d.track_id = t.id
        WHERE t.missing = 0 AND t.aside_json IS NULL`
     )
@@ -84,6 +126,11 @@ export function listAlbums(): AlbumSummary[] {
     const key = `${r.library_id}\0${recordFolder(r.rel_dir)}`
     groups.set(key, [...(groups.get(key) ?? []), r])
   }
+  // A folder album's release: tracks of that same release sitting in other folders of the
+  // same library are that album, not an album of their own.
+  const byRelease = new Map<string, { summary: AlbumSummary; rows: LightRow[] }>()
+  /** ids of the folder albums listed below: these rows never join a release group */
+  const inFolderAlbum = new Set<number>()
   const out: AlbumSummary[] = []
   for (const [key, list] of groups) {
     if (list.length < 2) continue
@@ -93,22 +140,71 @@ export function listAlbums(): AlbumSummary[] {
     const locked = list.some((r) => r.locked)
     // At the top of a library, or most tracks naming different albums: a crate of singles, not a record.
     if (!locked && (!top || top.n < Math.max(2, Math.ceil(list.length * 0.6)))) continue
-    const counts = { toApprove: 0, approved: 0, done: 0 }
-    for (const r of list) {
-      if (r.status === "approved") counts.approved++
-      else if (r.status === "done") counts.done++
-      else if (r.status !== "rejected") counts.toApprove++
-    }
-    out.push({
+    const release = mode(list.map(relKey).filter((k): k is string => !!k))?.value ?? null
+    const ids = list.map((r) => r.id).sort((a, b) => a - b)
+    const summary: AlbumSummary = {
       libraryId: list[0].library_id,
       library: libraries.get(list[0].library_id) ?? "",
       folder,
       title: top?.value ?? (folderTitle(folder) || folder),
       artist: mode(list.map((r) => r.artist ?? "").filter(Boolean), normArtist)?.value ?? null,
       tracks: list.length,
-      ...counts,
+      ...countsOf(list),
       locked,
       cover: coverOf(list),
+      ...(release ? { ids, releaseKey: release } : {}),
+    }
+    out.push(summary)
+    for (const r of list) inFolderAlbum.add(r.id)
+    if (release) byRelease.set(`${list[0].library_id}\0${release}`, { summary, rows: list })
+  }
+  // The tracks matched to one release, wherever their files sit: grouped per library, and
+  // left out when a folder album of that library already shows the album, when there's only
+  // one track on it, or when there are more than MAX_RELEASE_TRACKS.
+  const releases = new Map<string, LightRow[]>()
+  for (const r of rows) {
+    const key = relKey(r)
+    // Only rows already in an album listed above are left out: the rest are grouped,
+    // and those of a release a folder album goes by are added to that album.
+    if (!key || inFolderAlbum.has(r.id)) continue
+    const gk = `${r.library_id}\0${key}`
+    releases.set(gk, [...(releases.get(gk) ?? []), r])
+  }
+  for (const [gk, list] of releases) {
+    const album = byRelease.get(gk)
+    if (album) {
+      // Tracks of the release a folder album goes by, in other folders: they're that album.
+      const all = [...album.rows, ...list]
+      const folders = new Set(all.map((r) => recordFolder(r.rel_dir))).size
+      Object.assign(album.summary, countsOf(all), { tracks: all.length, locked: all.some((r) => r.locked) })
+      album.summary.ids = all.map((r) => r.id).sort((a, b) => a - b)
+      if (folders > 1) album.summary.folders = folders
+      continue
+    }
+    if (list.length < 2 || list.length > MAX_RELEASE_TRACKS) continue
+    const titles = list.map((r) => r.rel_title).filter((t): t is string => !!t && !isPlaceholder("album", t))
+    const names = list.map((r) => r.album).filter((a): a is string => !!a && !isPlaceholder("album", a))
+    const folders = new Map<string, number>()
+    for (const r of list) {
+      const f = recordFolder(r.rel_dir)
+      folders.set(f, (folders.get(f) ?? 0) + 1)
+    }
+    // Where most of them sit, so the album can be named after its folder when no source names it.
+    const topFolder = [...folders].sort((a, b) => b[1] - a[1])[0]?.[0] ?? ""
+    const top = mode(titles) ?? mode(names, normTitle)
+    out.push({
+      libraryId: list[0].library_id,
+      library: libraries.get(list[0].library_id) ?? "",
+      folder: topFolder,
+      title: top?.value ?? (folderTitle(topFolder) || topFolder),
+      artist: mode(list.map((r) => r.rel_artist ?? "").filter(Boolean), normArtist)?.value ?? mode(list.map((r) => r.artist ?? "").filter(Boolean), normArtist)?.value ?? null,
+      tracks: list.length,
+      ...countsOf(list),
+      locked: list.some((r) => r.locked),
+      cover: coverOf(list),
+      ids: list.map((r) => r.id).sort((a, b) => a - b),
+      releaseKey: gk.split("\0")[1],
+      ...(folders.size > 1 ? { folders: folders.size } : {}),
     })
   }
   return out.sort((a, b) => Number(b.toApprove > 0) - Number(a.toApprove > 0) || a.title.localeCompare(b.title))
