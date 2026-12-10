@@ -98,6 +98,9 @@ export function AlbumDialog({ open, onOpenChange, target }: { open: boolean; onO
     },
     onError: (e) => toast.error(e.message),
   })
+  /** how many of the release's tracks a file here stands in for, and which file that is (live: it follows the picks) */
+  const have = p?.release ? new Set(p.tracks.map((t) => matchOf(t.id)).filter((i): i is number => i !== null)).size : 0
+  const fileAt = (index: number) => p?.tracks.find((t) => matchOf(t.id) === index)
   const placed = p ? p.tracks.filter((t) => matchOf(t.id) !== null).length : 0
   const toApprove = p ? p.tracks.filter((t) => t.status !== "approved" && t.status !== "done").length : 0
   const setField = (k: keyof Fields, v: string) => setEdits((e) => ({ ...e, [k]: k === "year" ? (v ? Number(v) || undefined : undefined) : v }))
@@ -298,6 +301,50 @@ export function AlbumDialog({ open, onOpenChange, target }: { open: boolean; onO
                 </tbody>
               </table>
             </div>
+
+            {p.release && (
+              <div className="space-y-1.5">
+                <div className="text-muted-foreground text-xs">
+                  You have {have} of {p.release.tracks.length}
+                </div>
+                <div className="max-w-full overflow-x-auto rounded-xl border">
+                  <table className="w-full text-xs">
+                    <thead className="text-muted-foreground bg-muted/40 text-left">
+                      <tr>
+                        <th className="px-2 py-1.5 font-normal">On the release</th>
+                        <th className="px-2 py-1.5 font-normal">Track</th>
+                        <th className="px-2 py-1.5 font-normal">Length</th>
+                        <th className="px-2 py-1.5 font-normal">Yours</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {p.release.tracks.map((rt, i) => {
+                        const file = fileAt(i)
+                        return (
+                          <tr key={i} className={cn("border-t align-top", !file && "text-muted-foreground opacity-60")}>
+                            <td className="px-2 py-1.5 font-mono whitespace-nowrap">
+                              {p.release!.discs > 1 && rt.disc > 1 ? `${rt.disc}-${rt.number}` : rt.number}
+                            </td>
+                            <td className="px-2 py-1.5 break-words">{rt.title}</td>
+                            <td className="px-2 py-1.5 font-mono whitespace-nowrap">{rt.length ? fmtDuration(rt.length) : "–"}</td>
+                            <td className="px-2 py-1.5">
+                              {file ? (
+                                <span className="flex items-start gap-1">
+                                  <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} className="text-green-600 mt-px shrink-0" />
+                                  <span className="text-muted-foreground break-all">{file.filename}</span>
+                                </span>
+                              ) : (
+                                <span>Missing</span>
+                              )}
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
           </div>
         )}
 

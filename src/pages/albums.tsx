@@ -14,6 +14,8 @@ import { api } from "@/lib/api"
 
 function AlbumCard({ album, onOpen }: { album: AlbumSummary; onOpen: () => void }) {
   const ready = album.toApprove === 0
+  const others = (album.folders ?? 1) - 1
+  const place = others > 1 ? `${album.library} / ${album.folder} and ${others} other folder${others === 1 ? "" : "s"}` : `${album.library} / ${album.folder || "(top of the library)"}`
   return (
     <li className="bg-card flex gap-3 rounded-2xl border p-3">
       <div className="bg-muted size-20 shrink-0 overflow-hidden rounded-lg border">
@@ -26,8 +28,8 @@ function AlbumCard({ album, onOpen }: { album: AlbumSummary; onOpen: () => void 
       <div className="min-w-0 flex-1 space-y-1">
         <div className="font-medium break-words">{album.title}</div>
         {album.artist && <div className="text-muted-foreground text-sm break-words">{album.artist}</div>}
-        <div className="text-muted-foreground truncate text-xs" title={`${album.library}/${album.folder}`}>
-          {album.library} / {album.folder || "(top of the library)"}
+        <div className="text-muted-foreground truncate text-xs" title={place}>
+          {place}
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge variant="outline">{album.tracks} tracks</Badge>
@@ -83,7 +85,7 @@ export default function AlbumsPage() {
             <EmptyDescription>
               {data.length
                 ? "Show all to open one again."
-                : "A folder shows up here when most of its tracks are on one album. For any other tracks, select them in Tracks and choose \"Tag as one album\"."}
+                : "An album shows up here when most of a folder's tracks are on one album, or when two or more tracks anywhere are matched to the same release. For any other tracks, select them in Tracks and choose \"Tag as one album\"."}
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
@@ -91,7 +93,7 @@ export default function AlbumsPage() {
       {list.length > 0 && (
         <ul className="grid gap-2 lg:grid-cols-2">
           {list.map((a) => (
-            <AlbumCard key={`${a.libraryId}:${a.folder}`} album={a} onOpen={() => setOpen(a)} />
+            <AlbumCard key={`${a.libraryId}:${a.releaseKey ?? ""}:${a.folder}`} album={a} onOpen={() => setOpen(a)} />
           ))}
         </ul>
       )}
@@ -104,7 +106,7 @@ export default function AlbumsPage() {
               void refetch()
             }
           }}
-          target={{ libraryId: open.libraryId, folder: open.folder }}
+          target={open.ids?.length ? { ids: open.ids } : { libraryId: open.libraryId, folder: open.folder }}
         />
       )}
     </div>
