@@ -60,6 +60,50 @@ export function bareTitle(s: string | undefined | null): string {
   return normTitle(s.replace(/[([][^)\]]*[)\]]/g, " "))
 }
 
+// ---------- versions ----------
+
+/** A bracketed part of a title: "(Osunlade's Diaspora remix)". */
+const BRACKET_PART = /[([]([^()[\]]{1,80})[)\]]/g
+/** A part that says what kind of recording it is: a remix, a VIP, a dub… */
+const VERSION_PART = /\b(?:remix|mix|rmx|version|edit|dub|vip|refix|bootleg|re-?edit|instrumental|live|extended|acapella)\b/i
+/** A part that's only a featuring credit, however it's written: "(feat. Ursula Rucker)". */
+const FEAT_CREDIT = /^\s*(?:feat\.?|ft\.?|featuring|w\/)\b/i
+/** Words every version shares: they never tell one version from another. */
+const GENERIC_WORDS = new Set(["remix", "mix", "rmx", "version", "edit", "original", "the", "a", "and", "vs", "s"])
+
+/** A text's words the way versions are weighed: lower case, no accents, no "'s", no generic words. */
+function versionWords(text: string): string[] {
+  return text
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/['’]s/g, "")
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length > 1 && !GENERIC_WORDS.has(w))
+}
+
+/**
+ * Whether a candidate's title names this file's own version, a different one, or says
+ * nothing about it: only the bracketed parts of the title are weighed, and only the
+ * ones that say what kind of recording it is. The words a version is named by (the
+ * "Osunlade", the "Diaspora") are what tells versions apart, not the word "remix" they
+ * all share - so a file whose version is "Osunlade's Diaspora Remix" is not the same
+ * recording as one titled "Hold It Down (Kaidi Tatham remix)".
+ */
+export function versionMatch(fileVersion: string | undefined | null, candidateTitle: string): "same" | "other" | "none" {
+  if (!versionWords(fileVersion ?? "").length) return "none"
+  const parts = [...(candidateTitle ?? "").matchAll(BRACKET_PART)]
+    .map((m) => m[1])
+    .filter((p) => VERSION_PART.test(p) && !FEAT_CREDIT.test(p))
+  if (!parts.length) return "none"
+  return parts.some((p) => {
+    const have = versionWords(p)
+    return versionWords(fileVersion ?? "").every((w) => have.includes(w))
+  })
+    ? "same"
+    : "other"
+}
+
 // ---------- similarity ----------
 
 export function jaroWinkler(a: string, b: string): number {

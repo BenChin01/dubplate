@@ -17,7 +17,7 @@ import type {
   VersionCheck,
 } from "../../shared/types"
 import { checkFields, isPlaceholder, needsALook, versionBacked, withoutUnbackedVersions } from "../../shared/fields"
-import { artistSimilarity, collapseSpaces, normArtist, normTitle, similarity, splitArtists, titleSimilarity } from "./normalize"
+import { artistSimilarity, collapseSpaces, normArtist, normTitle, similarity, splitArtists, titleSimilarity, versionMatch } from "./normalize"
 import { KIND_LABEL, pickRelease, releasesOf } from "./releases"
 import { withoutDiscFolders } from "./discs"
 
@@ -66,6 +66,23 @@ const GENERIC_TAG_TITLE = /^(?:track\s*\d+|audio\s*track|unknown|untitled|\d+)$/
 const RELEVANCE_MIN = 0.55
 const CLUSTER_MIN = 0.85
 const VERSION_OK_FOR_DURATION = /live|dub|special|remix|mix|vip|refix|edit|extended|instrumental|clash|bootleg/i
+
+// ---------- versions ----------
+
+/** A bracketed part of a source's title: "(Osunlade's Diaspora remix)". */
+const BRACKET_PART = /[([]([^()[\]]{1,80})[)\]]/g
+/** How versions rank when picking a cluster's representative: this file's own first, another's last. */
+const VERSION_RANK = { same: 0, none: 1, other: 2 } as const
+
+function versionRank(version: string | undefined, c: Candidate): number {
+  return VERSION_RANK[versionMatch(version, c.title)]
+}
+
+/** The title without the bracketed parts naming a *different* version than the file's. */
+function dropOtherVersions(title: string, fileVersion: string | undefined): string {
+  if (!fileVersion) return title
+  return collapseSpaces(title.replace(BRACKET_PART, (whole: string) => (versionMatch(fileVersion, whole) === "other" ? " " : whole)))
+}
 
 function candidateArtists(c: Candidate): string[] {
   return c.artists?.length ? c.artists : splitArtists(c.artist).artists
@@ -169,6 +186,11 @@ export function scoreTrack(input: ScoreInput): Decision {
     .map((c) => {
       let rel = Math.max(0, ...hyps.map((h) => relevance(h, c) * (h.from === "ai-alt" ? 0.9 : 1)))
       if (c.fingerprint && c.sourceScore) rel = Math.max(rel, c.sourceScore * 0.95)
+      // A hit naming a *different* version isn't this file's (a fingerprint is the audio itself);
+      // one naming this file's own version is worth a nudge.
+      const vm = versionMatch(baseReading.version, c.title)
+      if (vm === "other" && !c.fingerprint) rel *= 0.5
+      if (vm === "same") rel = Math.min(1, rel + 0.05)
       // A release a person named by its code is this track, whatever the filename says.
       if (c.pinned) rel = 1
       return { c, rel, relPrimary: relevance(primary, c) }
@@ -200,8 +222,10 @@ export function scoreTrack(input: ScoreInput): Decision {
   for (const cl of clusters) {
     cl.sources = [...cl.best.keys()] as CandidateCluster["sources"]
     cl.support = round([...cl.best.entries()].reduce((s, [src, rel]) => s + weightOf(src) * rel, 0))
-    // Prefer the most authoritative spelling as the cluster representative (a release a person named first).
-    cl.rep = [...cl.candidates].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || weightOf(b.source) - weightOf(a.source))[0]
+    // Prefer the most authoritative spelling as the cluster representative: a release a person
+    // named first, then the one naming this file's own version (a title naming another remix
+    // mustn't become this file's name), then the source's own weight.
+    cl.rep = [...cl.candidates].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || versionRank(baseReading.version, a) - versionRank(baseReading.version, b) || weightOf(b.source) - weightOf(a.source))[0]
     cl.artist = cl.rep.artist
     cl.title = cl.rep.title
   }
@@ -585,8 +609,11 @@ function mergeFromSources(reading: TrackReading, rep: Candidate, cluster: Candid
         })
       : repSplit.artists
   }
-  // Pull "feat." out of the source title into featuring.
   let title = rep.title
+  // A source's title naming *another* version would give this file two remixes at once: the
+  // parts naming the other one come out, the rest of the title and the file's own version stay.
+  title = dropOtherVersions(title, reading.version)
+  // Pull "feat." out of the source title into featuring.
   const featuring = [...(reading.featuring ?? [])]
   const feat = title.match(/\s*[([]\s*(?:feat\.?|ft\.?|featuring)\s+([^)\]]+)[)\]]/i)
   if (feat) {
