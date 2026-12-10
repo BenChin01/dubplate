@@ -17,7 +17,7 @@ import type {
   VersionCheck,
 } from "../../shared/types"
 import { checkFields, isPlaceholder, needsALook, versionBacked, withoutUnbackedVersions } from "../../shared/fields"
-import { artistSimilarity, collapseSpaces, normArtist, normTitle, similarity, splitArtists, titleSimilarity, versionMatch } from "./normalize"
+import { artistSimilarity, collapseSpaces, normArtist, normTitle, similarity, splitArtists, titleSimilarity, versionMatch, versionParts } from "./normalize"
 import { KIND_LABEL, pickRelease, releasesOf } from "./releases"
 import { withoutDiscFolders } from "./discs"
 
@@ -69,19 +69,26 @@ const VERSION_OK_FOR_DURATION = /live|dub|special|remix|mix|vip|refix|edit|exten
 
 // ---------- versions ----------
 
-/** A bracketed part of a source's title: "(Osunlade's Diaspora remix)". */
-const BRACKET_PART = /[([]([^()[\]]{1,80})[)\]]/g
 /** How versions rank when picking a cluster's representative: this file's own first, another's last. */
-const VERSION_RANK = { same: 0, none: 1, other: 2 } as const
+const VERSION_RANK = { same: 0, none: 1, named: 1, other: 2 } as const
 
 function versionRank(version: string | undefined, c: Candidate): number {
   return VERSION_RANK[versionMatch(version, c.title)]
 }
 
-/** The title without the bracketed parts naming a *different* version than the file's. */
+/** The title without the version parts naming a *different* version than the file's, or one it never named. */
 function dropOtherVersions(title: string, fileVersion: string | undefined): string {
   if (!fileVersion) return title
-  return collapseSpaces(title.replace(BRACKET_PART, (whole: string) => (versionMatch(fileVersion, whole) === "other" ? " " : whole)))
+  const cut = versionParts(title)
+    .filter((p) => {
+      const vm = versionMatch(fileVersion, `(${p.text})`)
+      return vm === "other" || vm === "named"
+    })
+    .sort((a, b) => b.start - a.start)
+  if (!cut.length) return title
+  let out = title
+  for (const p of cut) out = out.slice(0, p.start) + out.slice(p.end)
+  return collapseSpaces(out)
 }
 
 function candidateArtists(c: Candidate): string[] {
@@ -225,7 +232,14 @@ export function scoreTrack(input: ScoreInput): Decision {
     // Prefer the most authoritative spelling as the cluster representative: a release a person
     // named first, then the one naming this file's own version (a title naming another remix
     // mustn't become this file's name), then the source's own weight.
-    cl.rep = [...cl.candidates].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || versionRank(baseReading.version, a) - versionRank(baseReading.version, b) || weightOf(b.source) - weightOf(a.source))[0]
+    // The audio beats what the file's name says, and a name a person gave beats both.
+    cl.rep = [...cl.candidates].sort(
+      (a, b) =>
+        Number(!!b.pinned) - Number(!!a.pinned) ||
+        Number(!!b.fingerprint) - Number(!!a.fingerprint) ||
+        versionRank(baseReading.version, a) - versionRank(baseReading.version, b) ||
+        weightOf(b.source) - weightOf(a.source)
+    )[0]
     cl.artist = cl.rep.artist
     cl.title = cl.rep.title
   }
@@ -243,6 +257,7 @@ export function scoreTrack(input: ScoreInput): Decision {
   const best = clusters.length && (pinned || confirms(clusters[0])) ? clusters[0] : undefined
   const runner = clusters[1]
   let conflict = false
+  let versionClashWithAudio = false
   let final: number
   let basis: Decision["basis"] = primary.from === "ai" ? "ai" : primary.from === "heuristic" ? "heuristic" : "tags"
   let reading: TrackReading = { ...baseReading, artists: [...baseReading.artists], featuring: [...(baseReading.featuring ?? [])] }
@@ -341,6 +356,14 @@ export function scoreTrack(input: ScoreInput): Decision {
     warnings.push(`No source confirmation - capped at ${input.thresholds.parseOnlyMax}`)
   }
 
+  // Any hit that heard the audio itself, not just the one that became the representative.
+  const heardHits = (best?.candidates ?? []).filter((c) => c.fingerprint || c.pinned)
+  const clashedWith = heardHits.find((c) => versionMatch(baseReading.version, c.title) === "other")
+  if (clashedWith) {
+    versionClashWithAudio = true
+    reading = { ...reading, version: undefined }
+    warnings.push(`The audio matches "${clashedWith.title}", but the file's name says "${baseReading.version}": check which version this is`)
+  }
   if (!reading.artists.length) warnings.push("No artist identified")
   if (!reading.title) warnings.push("No title identified")
 
@@ -418,7 +441,7 @@ export function scoreTrack(input: ScoreInput): Decision {
   const confidence = Math.round(Math.max(0, Math.min(1, final)) * 100)
   let status: Decision["status"]
   if (conflict) status = "conflict"
-  else if (confidence >= input.thresholds.autoThreshold && reading.artists.length && reading.title && !unsure.length) status = "matched"
+  else if (confidence >= input.thresholds.autoThreshold && reading.artists.length && reading.title && !unsure.length && !versionClashWithAudio) status = "matched"
   else if (confidence >= input.thresholds.reviewThreshold) status = "review"
   else status = "unmatched"
 
@@ -612,7 +635,8 @@ function mergeFromSources(reading: TrackReading, rep: Candidate, cluster: Candid
   let title = rep.title
   // A source's title naming *another* version would give this file two remixes at once: the
   // parts naming the other one come out, the rest of the title and the file's own version stay.
-  title = dropOtherVersions(title, reading.version)
+  // The audio, or a release a person named, beats what the file's name says.
+  if (!rep.fingerprint && !rep.pinned) title = dropOtherVersions(title, reading.version)
   // Pull "feat." out of the source title into featuring.
   const featuring = [...(reading.featuring ?? [])]
   const feat = title.match(/\s*[([]\s*(?:feat\.?|ft\.?|featuring)\s+([^)\]]+)[)\]]/i)

@@ -67,7 +67,7 @@ const BRACKET_PART = /[([]((?:[^()[\]]|\[[^()[\]]{0,80}\])*)[)\]]/g
 /** A source's trailing " - <text>" version: "Hold It Down - Kaidi Tatham Remix". */
 const TRAILING_DASH = /\s+-\s+([^()[\]]{0,80})$/
 /** A part that says what kind of recording it is: a remix, a VIP, a dub… ("Dubplate" is its "dub"). */
-const VERSION_PART = /\b(?:remix|mix|rmx|version|edit|dub|vip|refix|bootleg|re-?edit|instrumental|live|extended|acapella)\w*\b/i
+const VERSION_PART = /\b(?:remix(?:es|ed)?|mix(?:ed)?|rmx|version|edit|dub(?:plate|s)?|vip|refix|bootleg|re-?edit|instrumental|live|extended|acapella)\b/i
 /** A part that says this is the original recording. */
 const ORIGINAL = /\boriginal\b/i
 /** A part that's only a featuring credit, however it's written: "(feat. Ursula Rucker)". */

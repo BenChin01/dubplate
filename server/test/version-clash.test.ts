@@ -104,6 +104,11 @@ describe("versionMatch", () => {
     expect(versionMatch("Remix", "Hold It Down")).toBe("none")
     expect(versionMatch("Remix", "Hold It Down (feat. Ursula Rucker)")).toBe("none")
   })
+
+  it("doesn't mistake a longer word that starts with a version word for a version", () => {
+    expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down (Deluxe Edition)")).toBe("none")
+    expect(versionMatch("VIP", "Shake Ur Body (Dubplate)")).toBe("other")
+  })
 })
 
 describe("versionParts", () => {
@@ -184,6 +189,62 @@ describe("a file's version and a source's version", () => {
       })
     )
     expect(d.title.startsWith("Hold It Down")).toBe(true)
+  })
+
+  it("doesn't give a file named for Osunlade a source title naming Kaidi Tatham", () => {
+    const d = scoreTrack(
+      realFile({
+        candidates: [cand("deezer", "4hero", "Hold It Down - Kaidi Tatham Remix"), cand("musicbrainz", "4hero", "Hold It Down")],
+      })
+    )
+    expect(d.title).not.toMatch(/kaidi/i)
+  })
+
+  it("doesn't let a source name a remixer the file never names", () => {
+    const d = scoreTrack(
+      input({
+        heuristic: parseFilename("Hold It Down (Remix).mp3"),
+        ai: ai({ artists: ["4hero"], title: "Hold It Down", version: "Remix" }),
+        candidates: [cand("musicbrainz", "4hero", "Hold It Down (Kaidi Tatham Remix)")],
+      })
+    )
+    expect(d.title).not.toMatch(/kaidi/i)
+  })
+
+  it("cuts a source's nested version part before it becomes the file's name", () => {
+    const d = scoreTrack(
+      realFile({
+        candidates: [cand("musicbrainz", "4hero", "Hold It Down (Kaidi Tatham Remix [2024 Remaster])"), cand("deezer", "4hero", "Hold It Down")],
+      })
+    )
+    expect(d.title).not.toMatch(/kaidi/i)
+  })
+
+  it("lets the audio win the name when the file's name says another version", () => {
+    const d = scoreTrack(
+      realFile({
+        candidates: [cand("acoustid", "4hero", "Hold It Down (Kaidi Tatham remix)", { fingerprint: true, sourceScore: 0.95 })],
+      })
+    )
+    expect(d.status).not.toBe("matched")
+    expect(d.warnings.some((w) => w.includes("file's name says"))).toBe(true)
+    const both = `${d.title} ${d.version ?? ""}`.toLowerCase()
+    expect(both.includes("kaidi") && both.includes("osunlade")).toBe(false)
+  })
+
+  it("doesn't give the file both the name's version and the audio's", () => {
+    const d = scoreTrack(
+      realFile({
+        candidates: [
+          cand("discogs", "4hero", "Hold It Down (Osunlade's Diaspora remix)", { album: "Hold It Down" }),
+          cand("acoustid", "4hero", "Hold It Down (Kaidi Tatham remix)", { fingerprint: true, sourceScore: 0.95 }),
+        ],
+      })
+    )
+    expect(d.status).not.toBe("matched")
+    expect(d.warnings.filter((w) => w.includes("file's name says")).length).toBe(1)
+    const both = `${d.title} ${d.version ?? ""}`.toLowerCase()
+    expect(both.includes("kaidi") && both.includes("osunlade")).toBe(false)
   })
 
   it("keeps a fingerprint's relevance: it is the audio itself", () => {
