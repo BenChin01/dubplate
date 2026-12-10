@@ -101,7 +101,8 @@ export const musicbrainz: SourceAdapter = {
     const words = q.version?.trim() ? versionWords(q.version) : []
     let versioned: MbRecording[] = []
     if (words.length) {
-      const versionQuery = enc([...parts, `recording:(${words.join(" ")})`].join(" AND "))
+      // Every version word must be in the title (Lucene reads plain words as OR).
+      const versionQuery = enc([...parts, `recording:(${words.join(" AND ")})`].join(" AND "))
       versioned = (await httpJson<{ recordings?: MbRecording[] }>(`https://musicbrainz.org/ws/2/recording?query=${versionQuery}&fmt=json&limit=8`, { signal }).catch(() => null))?.recordings ?? []
     }
     const j = await httpJson<{ recordings?: MbRecording[] }>(url, { signal })

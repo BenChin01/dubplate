@@ -58,7 +58,7 @@ describe("musicbrainz search", () => {
 
     expect(asked).toHaveBeenCalledTimes(2)
     const [versionQuery, bareQuery] = asked.mock.calls.map(([url]) => queryOf(url as string))
-    expect(versionQuery).toBe(`recording:"Hold It Down" AND artist:"4hero" AND recording:(Osunlade Diaspora)`)
+    expect(versionQuery).toBe(`recording:"Hold It Down" AND artist:"4hero" AND recording:(Osunlade AND Diaspora)`)
     // The bare-title query is exactly what it was before.
     expect(bareQuery).toBe(`recording:"Hold It Down" AND artist:"4hero"`)
   })
@@ -69,7 +69,16 @@ describe("musicbrainz search", () => {
 
     const versionQuery = queryOf(asked.mock.calls[0][0] as string)
     // "s" and "Version" say nothing; the two real words are still asked for.
-    expect(versionQuery).toContain("recording:(VIP dubplate)")
+    expect(versionQuery).toContain("recording:(VIP AND dubplate)")
+  })
+
+  it("asks a one-word version without an AND", async () => {
+    asked.mockResolvedValue({ recordings: [] })
+    await musicbrainz.search(query({ version: "Diaspora Remix" }), ctx)
+
+    const versionQuery = queryOf(asked.mock.calls[0][0] as string)
+    // "Remix" says nothing, leaving one word, so no AND is asked for.
+    expect(versionQuery).toBe(`recording:"Hold It Down" AND artist:"4hero" AND recording:(Diaspora)`)
   })
 
   it("puts the version's hits first and counts a recording once", async () => {
