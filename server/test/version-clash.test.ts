@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest"
 import type { AiParse, Candidate } from "../../shared/types"
 import { scoreTrack, type ScoreInput } from "../core/confidence"
-import { versionMatch } from "../core/normalize"
+import { versionMatch, versionParts } from "../core/normalize"
 import { parseFilename } from "../core/filename-parser"
 
 const thresholds = { autoThreshold: 90, reviewThreshold: 60, parseOnlyMax: 75 }
@@ -57,8 +57,78 @@ describe("versionMatch", () => {
     expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down")).toBe("none")
     expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down (feat. Ursula Rucker)")).toBe("none")
     expect(versionMatch(undefined, "Hold It Down (Kaidi Tatham remix)")).toBe("none")
-    expect(versionMatch("Remix", "Hold It Down (Kaidi Tatham remix)")).toBe("none")
+    // Changed on purpose (spec item 7): a file whose version is only generic words names nobody,
+    // so a source naming a remixer the file never names is a "named", not a "none".
+    expect(versionMatch("Remix", "Hold It Down (Kaidi Tatham remix)")).toBe("named")
     expect(versionMatch("VIP", "Shake Ur Body (VIP)")).toBe("same")
+  })
+
+  it("needs the very same words, however they are ordered", () => {
+    expect(versionMatch("Kaidi Tatham", "Hold It Down (Tatham Kaidi Remix)")).toBe("same")
+    expect(versionMatch("Radio Edit", "Hold It Down (Extended Radio Edit)")).toBe("other")
+    expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down (Osunlade Diaspora Mix)")).toBe("same")
+  })
+
+  it("counts single-letter and digit words", () => {
+    expect(versionMatch("A Remix", "Hold It Down (A Remix)")).toBe("same")
+    expect(versionMatch("B2 Mix", "Hold It Down (B2 Mix)")).toBe("same")
+    expect(versionMatch("B2 Mix", "Hold It Down (B2 Dubplate)")).toBe("other")
+    // Item 7 wins over item 2 here: "a" and "remix" are both generic, so this is a "named".
+    expect(versionMatch("A Remix", "Hold It Down (Special A Remix)")).toBe("named")
+  })
+
+  it("keeps an original's own", () => {
+    expect(versionMatch("Original Mix", "Hold It Down (Original Mix)")).toBe("same")
+    expect(versionMatch("Original Version", "Hold It Down (Original Mix)")).toBe("same")
+    expect(versionMatch("Original", "Hold It Down (Dubplate)")).toBe("other")
+    expect(versionMatch("Original Mix", "Hold It Down (Kaidi Tatham Remix)")).toBe("other")
+    expect(versionMatch("Original Mix", "Hold It Down")).toBe("none")
+  })
+
+  it("reads a trailing dash-separated version", () => {
+    expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down - Kaidi Tatham Remix")).toBe("other")
+    expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down - Osunlade's Diaspora Remix")).toBe("same")
+    expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down - Live")).toBe("other")
+    expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down - Extended")).toBe("other")
+    expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down - 2003 Remaster")).toBe("none")
+  })
+
+  it("reads nested brackets as one part", () => {
+    expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down (Kaidi Tatham Remix [2024 Remaster])")).toBe("other")
+    expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down (Osunlade's Diaspora Remix [2024 Remaster])")).toBe("same")
+  })
+
+  it("says the source names a version the file never names", () => {
+    expect(versionMatch("Remix", "Hold It Down (Kaidi Tatham Remix)")).toBe("named")
+    expect(versionMatch("Mix", "Hold It Down (Kaidi Tatham Remix)")).toBe("named")
+    expect(versionMatch("Remix", "Hold It Down")).toBe("none")
+    expect(versionMatch("Remix", "Hold It Down (feat. Ursula Rucker)")).toBe("none")
+  })
+})
+
+describe("versionParts", () => {
+  it("gives a bracketed part's text and where the whole part sits", () => {
+    const title = "Hold It Down (Kaidi Tatham Remix)"
+    expect(versionParts(title)).toEqual([{ text: "Kaidi Tatham Remix", start: 13, end: 33 }])
+    expect(title.slice(13, 33)).toBe("(Kaidi Tatham Remix)")
+  })
+
+  it("reads nested brackets as one part", () => {
+    const title = "Hold It Down (Kaidi Tatham Remix [2024 Remaster])"
+    expect(versionParts(title)).toEqual([{ text: "Kaidi Tatham Remix [2024 Remaster]", start: 13, end: 49 }])
+    expect(title.slice(13, 49)).toBe("(Kaidi Tatham Remix [2024 Remaster])")
+  })
+
+  it("gives a trailing dash part, brackets and \" - \" and all", () => {
+    const title = "Hold It Down - Kaidi Tatham Remix"
+    expect(versionParts(title)).toEqual([{ text: "Kaidi Tatham Remix", start: 12, end: 33 }])
+    expect(title.slice(12, 33)).toBe(" - Kaidi Tatham Remix")
+  })
+
+  it("leaves out a part that isn't a version", () => {
+    expect(versionParts("Hold It Down")).toEqual([])
+    expect(versionParts("Hold It Down (feat. Ursula Rucker)")).toEqual([])
+    expect(versionParts("Hold It Down - 2003 Remaster")).toEqual([])
   })
 })
 
