@@ -181,6 +181,40 @@ describe("scoreTrack", () => {
     expect(d.title).not.toMatch(/Radio Edit/)
   })
 
+  it("sends a cut version part to the review list, never the matched list", () => {
+    const d = scoreTrack(
+      input({
+        ai: ai({ artists: ["Tenor Saw"], title: "Missing", version: "Remix", confidence: 0.95 }),
+        context: { filename: "Missing (Calibre Remix).mp3", folders: [], preferOwnRelease: false },
+        duration: 180,
+        candidates: [
+          cand("musicbrainz", "Tenor Saw", "Missing (Radio Edit)"),
+          cand("discogs", "Tenor Saw", "Missing (Radio Edit)"),
+          cand("acoustid", "Tenor Saw", "Missing (Radio Edit)", { fingerprint: true, sourceScore: 0.97, duration: 180 }),
+        ],
+      })
+    )
+    expect(d.status).toBe("review")
+    expect(d.warnings.find((w) => w.startsWith('Took "(Radio Edit)" out'))).toBeDefined()
+  })
+
+  it("leaves the status alone when the source's title has nothing cut out of it", () => {
+    const d = scoreTrack(
+      input({
+        ai: ai({ artists: ["Tenor Saw"], title: "Missing (Calibre Remix)", version: "Remix", confidence: 0.95 }),
+        context: { filename: "Missing (Calibre Remix).mp3", folders: [], preferOwnRelease: false },
+        duration: 180,
+        candidates: [
+          cand("musicbrainz", "Tenor Saw", "Missing (Calibre Remix)"),
+          cand("discogs", "Tenor Saw", "Missing (Calibre Remix)"),
+          cand("acoustid", "Tenor Saw", "Missing (Calibre Remix)", { fingerprint: true, sourceScore: 0.97, duration: 180 }),
+        ],
+      })
+    )
+    expect(d.status).toBe("matched")
+    expect(d.warnings.some((w) => w.startsWith("Took \"("))).toBe(false)
+  })
+
   it("keeps a fingerprint's version credit of the same kind", () => {
     const d = scoreTrack(
       input({
@@ -190,6 +224,58 @@ describe("scoreTrack", () => {
       })
     )
     expect(d.title).toMatch(/Calibre Remix/)
+  })
+
+  // The strict live rule keeps an uncertain bracket as the song's own words, so versionMatch can never
+  // see a clash in it: a hit that says "live" there is flagged for a look, never auto-matched on.
+  it("flags a hit that may be a live recording the file never named", () => {
+    const d = scoreTrack(
+      input({
+        ai: ai({ artists: ["Tenor Saw"], title: "Song" }),
+        context: { filename: "Song (Calibre Remix).mp3", folders: [], preferOwnRelease: false },
+        candidates: [cand("acoustid", "Tenor Saw", "Song (Live in Paris)", { fingerprint: true, sourceScore: 0.97 })],
+      })
+    )
+    expect(d.status).toBe("review")
+    expect(d.warnings.join(" ")).toMatch(/may be a live recording/)
+  })
+
+  it("flags a hit whose live words are the song's own, where the two can't be told apart", () => {
+    const d = scoreTrack(
+      input({
+        ai: ai({ artists: ["Tenor Saw"], title: "Song" }),
+        context: { filename: "Song (Calibre Remix).mp3", folders: [], preferOwnRelease: false },
+        candidates: [cand("acoustid", "Tenor Saw", "Song (Where We Live)", { fingerprint: true, sourceScore: 0.97 })],
+      })
+    )
+    expect(d.status).toBe("review")
+    expect(d.warnings.join(" ")).toMatch(/may be a live recording/)
+  })
+
+  it("leaves a file that says live itself alone", () => {
+    const d = scoreTrack(
+      input({
+        ai: ai({ artists: ["Tenor Saw"], title: "Song", version: "Live in Paris" }),
+        context: { filename: "Song (Live in Paris).mp3", folders: [], preferOwnRelease: false },
+        candidates: [cand("acoustid", "Tenor Saw", "Song (Live in Paris)", { fingerprint: true, sourceScore: 0.97 })],
+      })
+    )
+    // Review, not matched: the scoring from before this change already sends this fixture to review (checked against
+    // commit 43c2288). What this test is about is the missing "may be a live recording" warning below.
+    expect(d.status).toBe("review")
+    expect(d.warnings.join(" ")).not.toMatch(/may be a live recording/)
+  })
+
+  it("leaves a hit with no live bracket alone", () => {
+    const d = scoreTrack(
+      input({
+        ai: ai({ artists: ["Tenor Saw"], title: "Song" }),
+        context: { filename: "Song (Calibre Remix).mp3", folders: [], preferOwnRelease: false },
+        candidates: [cand("acoustid", "Tenor Saw", "Song (Radio Edit)", { fingerprint: true, sourceScore: 0.97 })],
+      })
+    )
+    expect(d.status).toBe("matched")
+    expect(d.warnings.join(" ")).not.toMatch(/may be a live recording/)
   })
 })
 

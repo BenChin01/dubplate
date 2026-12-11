@@ -86,20 +86,46 @@ function saysOnlyLive(text: string): boolean {
   return /\blive\b/i.test(text) && !OTHER_VERSION_WORDS.test(text)
 }
 
-/** The title without the version parts naming a *different* version than the file's, or one it never named. */
-function dropOtherVersions(title: string, fileVersion: string | undefined): string {
-  if (!fileVersion) return title
-  const cut = versionParts(title)
+/** What a piece of text says inside its brackets, trimmed. */
+function bracketTexts(text: string): string[] {
+  return (text.match(/[([]([^)\]]*)[)\]]/g) ?? []).map((raw) => raw.replace(/^[([]/, "").replace(/[)\]]$/, "").trim())
+}
+
+/** The brackets a source's title has saying "live" that the strict live rule keeps as the song's
+ *  own words - "(Live in Paris)", "(Where We Live)". Such a hit may be a live recording that
+ *  versionMatch can never see as a clash, so it is never enough on its own to auto-match. */
+function liveBracketTexts(title: string): string[] {
+  const kept = new Set(versionParts(title).map((p) => p.text.trim().toLowerCase()))
+  return bracketTexts(title).filter((part) => /\blive\b/i.test(part) && !kept.has(part.toLowerCase()))
+}
+
+/** The version parts of a title that name a *different* version than the file's, or one it never named:
+ *  the one rule both versionPartsCut and dropOtherVersions use, so the two can never disagree. */
+function cutVersionParts(title: string, fileVersion: string | undefined): { text: string; start: number; end: number }[] {
+  if (!fileVersion) return []
+  return versionParts(title)
     .filter((p) => {
       // "(Where We Live)" is the title's own words, not a version - unless the part leads with it.
       if (!/^\s*live/i.test(p.text) && saysOnlyLive(p.text)) return false
       const vm = versionMatch(fileVersion, `(${p.text})`)
       return vm === "other" || vm === "named"
     })
-    .sort((a, b) => b.start - a.start)
+    .sort((a, b) => a.start - b.start)
+}
+
+/** The version parts dropOtherVersions would take out of title for this file's version (their text), in title
+ *  order; [] when it would take nothing out. Same rule as dropOtherVersions. */
+function versionPartsCut(title: string, fileVersion: string | undefined): string[] {
+  return cutVersionParts(title, fileVersion).map((p) => p.text)
+}
+
+/** The title without the version parts naming a *different* version than the file's, or one it never named. */
+function dropOtherVersions(title: string, fileVersion: string | undefined): string {
+  const cut = cutVersionParts(title, fileVersion)
   if (!cut.length) return title
+  // Spliced back to front, so the parts before one keep the place they were cut from.
   let out = title
-  for (const p of cut) out = out.slice(0, p.start) + out.slice(p.end)
+  for (const p of [...cut].reverse()) out = out.slice(0, p.start) + out.slice(p.end)
   return collapseSpaces(out)
 }
 
@@ -325,6 +351,10 @@ export function scoreTrack(input: ScoreInput): Decision {
   const runner = clusters[1]
   let conflict = false
   let versionClashWithAudio = false
+  /** a heard hit may be a live recording the strict live rule keeps as the song's own words */
+  let maybeLive = false
+  /** words taken out of a source's title: never auto-matched on Dubplate's own */
+  let titleCut = false
   let final: number
   let basis: Decision["basis"] = primary.from === "ai" ? "ai" : primary.from === "heuristic" ? "heuristic" : "tags"
   let reading: TrackReading = { ...baseReading, artists: [...baseReading.artists], featuring: [...(baseReading.featuring ?? [])] }
@@ -402,6 +432,15 @@ export function scoreTrack(input: ScoreInput): Decision {
     if (pinned || sourceMatch >= 0.8 || best.candidates.some((c) => c.fingerprint)) {
       basis = "sources"
       reading = mergeFromSources(pinned ? { ...reading, artists: [], featuring: [] } : reading, best.rep, best.candidates, stated)
+      // The same condition mergeFromSources cuts a title under: outside a release a person pinned, a cut
+      // is always Dee's to look at - Dubplate never takes words out of a title on its own.
+      if (!best.rep.pinned && !(best.rep.fingerprint && namesNobody(stated) && sameKindAs(stated, best.rep.title))) {
+        const cutParts = versionPartsCut(best.rep.title, stated)
+        if (cutParts.length) {
+          titleCut = true
+          warnings.push(`Took "(${cutParts.join(") (")})" out of the source's title "${best.rep.title}" because the file says "${stated}": check the title`)
+        }
+      }
       // The release a person named says the year and label, not the earliest of the others.
       if (pinned) reading = { ...reading, year: pinned.year ?? reading.year, label: pinned.label ?? reading.label }
     } else {
@@ -434,6 +473,18 @@ export function scoreTrack(input: ScoreInput): Decision {
     // it - and any pinned clash does, not only the first one found.
     if (clashes.some((c) => c.pinned)) reading = { ...reading, version: undefined }
     warnings.push(`The audio matches "${clashedWith.title}", but the file's name says "${stated}": check which version this is`)
+  }
+  // What the file says about itself before any source's spelling replaced it: the name it came with
+  // and the title it was read as.
+  const fileBrackets = new Set([baseReading.title, input.context?.filename, input.tags.title].flatMap((t) => bracketTexts(t ?? "")).map((t) => t.toLowerCase()))
+  // A heard hit naming a recording the strict live rule keeps as the song's own words may be a live
+  // recording: versionMatch can't see it as a clash, so it is flagged for a look rather than being
+  // auto-matched on. One is enough to say so - unless the file's own name says the very same thing,
+  // in which case it is the song's words, not another recording.
+  const maybeLiveHits = heardHits.filter((c) => !clashes.includes(c) && liveBracketTexts(c.title).some((b) => !fileBrackets.has(b.toLowerCase())))
+  if (maybeLiveHits.length && !/\blive\b/i.test(stated ?? "")) {
+    maybeLive = true
+    warnings.push(`The audio matches "${maybeLiveHits[0].title}", which may be a live recording: check which version this is`)
   }
   if (!reading.artists.length) warnings.push("No artist identified")
   if (!reading.title) warnings.push("No title identified")
@@ -512,7 +563,7 @@ export function scoreTrack(input: ScoreInput): Decision {
   const confidence = Math.round(Math.max(0, Math.min(1, final)) * 100)
   let status: Decision["status"]
   if (conflict) status = "conflict"
-  else if (confidence >= input.thresholds.autoThreshold && reading.artists.length && reading.title && !unsure.length && !versionClashWithAudio) status = "matched"
+  else if (confidence >= input.thresholds.autoThreshold && reading.artists.length && reading.title && !unsure.length && !versionClashWithAudio && !maybeLive && !titleCut) status = "matched"
   else if (confidence >= input.thresholds.reviewThreshold) status = "review"
   else status = "unmatched"
 
