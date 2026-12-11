@@ -219,6 +219,61 @@ describe("versionParts", () => {
     expect(versionParts("Song (Part I - Live)").map((p) => p.text)).toEqual(["Part I - Live"])
     expect(versionParts("Song (Pt. I, Live)").map((p) => p.text)).toEqual(["Pt. I, Live"])
     expect(versionParts("Song (Act I: Live)").map((p) => p.text)).toEqual(["Act I: Live"])
+    expect(versionParts("Song (Part I - Live at Wembley)").map((p) => p.text)).toEqual(["Part I - Live at Wembley"])
+  })
+
+  // The live test is a positive one: a part is a live credit only when it has one of the shapes the
+  // rule allows, and anything else is the song's own words.
+  it("reads a live credit only in the shapes the rule allows", () => {
+    // 1. The part is "live" or "live version", and nothing else.
+    expect(versionParts("Song (Live)").map((p) => p.text)).toEqual(["Live"])
+    expect(versionParts("Song (Live Version)").map((p) => p.text)).toEqual(["Live Version"])
+    // 2. "live" leads where the recording happened.
+    expect(versionParts("Song (Live at the Lyceum)").map((p) => p.text)).toEqual(["Live at the Lyceum"])
+    expect(versionParts("Song (Live from Brixton)").map((p) => p.text)).toEqual(["Live from Brixton"])
+    expect(versionParts("Song (Live @ Wembley)").map((p) => p.text)).toEqual(["Live @ Wembley"])
+    expect(versionParts("Song (Live à Paris)").map((p) => p.text)).toEqual(["Live à Paris"])
+    expect(versionParts("Song (Live a Paris)").map((p) => p.text)).toEqual(["Live a Paris"])
+    // 3. "live in"/"live on" and then a word that starts with a capital or a digit.
+    expect(versionParts("Song (Live in Concert)").map((p) => p.text)).toEqual(["Live in Concert"])
+    expect(versionParts("Song (Live in Paris)").map((p) => p.text)).toEqual(["Live in Paris"])
+    expect(versionParts("Song (Live on KEXP)").map((p) => p.text)).toEqual(["Live on KEXP"])
+    expect(versionParts("Song (Live in 1994)").map((p) => p.text)).toEqual(["Live in 1994"])
+    // 4. "live" then , - – : and then a digit or a capital.
+    expect(versionParts("Song (Live, 1975)").map((p) => p.text)).toEqual(["Live, 1975"])
+    expect(versionParts("Song (Live - Wembley 1994)").map((p) => p.text)).toEqual(["Live - Wembley 1994"])
+    expect(versionParts("Song (Live: Wembley)").map((p) => p.text)).toEqual(["Live: Wembley"])
+    // 5. One or two words and then "live", the part ending there (or with "version" after it).
+    expect(versionParts("Song (Recorded Live)").map((p) => p.text)).toEqual(["Recorded Live"])
+    expect(versionParts("Song (BBC Live)").map((p) => p.text)).toEqual(["BBC Live"])
+    expect(versionParts("Song (1994 Live)").map((p) => p.text)).toEqual(["1994 Live"])
+    expect(versionParts("Song (Wembley Live)").map((p) => p.text)).toEqual(["Wembley Live"])
+    expect(versionParts("Song (Recorded Live Version)").map((p) => p.text)).toEqual(["Recorded Live Version"])
+    // 6. A final "live" joined to what is before it by punctuation.
+    expect(versionParts("Song (Part I - Live)").map((p) => p.text)).toEqual(["Part I - Live"])
+    expect(versionParts("Song (Pt. I, Live)").map((p) => p.text)).toEqual(["Pt. I, Live"])
+    expect(versionParts("Song (Act I: Live)").map((p) => p.text)).toEqual(["Act I: Live"])
+    expect(versionParts("Song (Part I - Live at Wembley)").map((p) => p.text)).toEqual(["Part I - Live at Wembley"])
+    // Anything that fits no shape is the song's own words, and so no version part.
+    expect(versionParts("Song (Live On!)")).toEqual([])
+    expect(versionParts("Song (Live On)")).toEqual([])
+    expect(versionParts("Song (Live In)")).toEqual([])
+    expect(versionParts("Song (Dreams Live On)")).toEqual([])
+    expect(versionParts("Song (Let Love Live On)")).toEqual([])
+    expect(versionParts("Song (Live & Let Die)")).toEqual([])
+    expect(versionParts("Song (Live & Learn)")).toEqual([])
+    expect(versionParts("Song (Live and Let Die)")).toEqual([])
+    expect(versionParts("Song (Live, Baby, Live)")).toEqual([])
+    expect(versionParts("Song (Live Baby Live)")).toEqual([])
+    expect(versionParts("Song (Live and Let Live)")).toEqual([])
+    expect(versionParts("Song (Live in the Moment)")).toEqual([])
+    expect(versionParts("Song (Live In The Moment)")).toEqual([])
+    expect(versionParts("Song (We All Live Here)")).toEqual([])
+    expect(versionParts("Song (Long Live the King)")).toEqual([])
+    expect(versionParts("Song (You Only Live Twice)")).toEqual([])
+    expect(versionParts("Song (Where We Live)")).toEqual([])
+    expect(versionParts("Song (Let Me Live)")).toEqual([])
+    expect(versionParts("Song (Part I Live at Wembley)")).toEqual([])
   })
 
   it("reads a re-issue that also names the recording it is", () => {
