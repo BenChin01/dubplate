@@ -241,6 +241,17 @@ describe("versionMatch", () => {
     expect(versionMatch("Acoustic", "Hold It Down (Original)")).toBe("other")
     expect(versionMatch("Acoustic", "Hold It Down (Acoustic)")).toBe("same")
   })
+
+  // 3. A dotted initial is one word, however it is written.
+  it("takes a dotted initial as one word", () => {
+    expect(versionMatch("DJ Sneak Remix", "Afterglow (D.J. Sneak Remix)")).toBe("same")
+  })
+
+  // 4. A part that says this is the original, and something of its own besides, is not a remix.
+  it("takes '(Original Vocal Mix)' apart from '(Vocal Remix)'", () => {
+    expect(versionMatch("Original Vocal Mix", "Afterglow (Vocal Remix)")).toBe("other")
+    expect(versionMatch("Original Vocal Mix", "Afterglow (Original Vocal Mix)")).toBe("same")
+  })
 })
 
 describe("versionParts", () => {
@@ -568,5 +579,36 @@ describe("a file's version and a source's version", () => {
       })
     )
     expect(d.title).not.toMatch(/osunlade/i)
+  })
+
+  // 1. A number that is part of the version names a part of it, and stays.
+  it("keeps a number that is part of the file's version", () => {
+    const filename = "Afterglow (DJ Sneak Remix Part 2).mp3"
+    const d = scoreTrack(
+      input({
+        ai: ai({ artists: ["DJ Sneak"], title: "Afterglow", version: "DJ Sneak Remix Part 2" }),
+        tags: { title: "Afterglow (DJ Sneak Remix Part 2)" },
+        context: { filename, folders: [], preferOwnRelease: true },
+        candidates: [
+          cand("musicbrainz", "DJ Sneak", "Afterglow (DJ Sneak Remix Part 2)"),
+          cand("deezer", "DJ Sneak", "Afterglow (DJ Sneak Remix)"),
+        ],
+      })
+    )
+    expect(d.title).toMatch(/part 2/i)
+  })
+
+  // 2. "(Where We Live)" is the song's own words, not a version the file never named.
+  it("keeps the title's own words that only say where it lives", () => {
+    const filename = "Home (Where We Live).mp3"
+    const d = scoreTrack(
+      input({
+        ai: ai({ artists: ["Someone"], title: "Home (Where We Live)", version: "Remix" }),
+        tags: { title: "Home (Where We Live)" },
+        context: { filename, folders: [], preferOwnRelease: true },
+        candidates: [cand("acoustid", "Someone", "Home (Where We Live) (Remix)", { fingerprint: true, sourceScore: 0.95 })],
+      })
+    )
+    expect(d.title).toMatch(/where we live/i)
   })
 })

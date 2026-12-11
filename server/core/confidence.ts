@@ -76,11 +76,23 @@ function versionRank(version: string | undefined, c: Candidate): number {
   return VERSION_RANK[versionMatch(version, c.title)]
 }
 
+/** Words naming another kind of recording, other than "live" itself. */
+const OTHER_VERSION_WORDS =
+  /\b(?:re-?edit|dubplates?|dubs?|remix(?:es|ed)?|mix(?:ed)?|rmx|version|edit(?:ed)?|vip|refix|bootleg|instrumental|extended|acoustic|a\s*cappella)\b/i
+
+/** Whether a part has the word "live" and no other version word: "(Live)" is a version,
+ *  "(Where We Live)" is the song's own words and is left alone. */
+function saysOnlyLive(text: string): boolean {
+  return /\blive\b/i.test(text) && !OTHER_VERSION_WORDS.test(text)
+}
+
 /** The title without the version parts naming a *different* version than the file's, or one it never named. */
 function dropOtherVersions(title: string, fileVersion: string | undefined): string {
   if (!fileVersion) return title
   const cut = versionParts(title)
     .filter((p) => {
+      // "(Where We Live)" is the title's own words, not a version - unless the part leads with it.
+      if (!/^\s*live/i.test(p.text) && saysOnlyLive(p.text)) return false
       const vm = versionMatch(fileVersion, `(${p.text})`)
       return vm === "other" || vm === "named"
     })
@@ -110,14 +122,18 @@ function statedVersion(version: string | undefined, input: ScoreInput, fromAi = 
     return collapseSpaces(out)
   }
   // What the parser appends about where the track sits is not a version: "Remix, CD 1, Part 1" -> "Remix".
-  const position = /(?:^|[\s,]+)(?:side\s+[a-h]|parts?\s*\d+|pt\.?\s*\d+|discs?\s*\d+|cd\s*\d+)$/i
+  // Only a label it put after a comma goes ("Remix, Part 1" -> "Remix"): "DJ Sneak Remix Part 2" is
+  // the version's own name, and a version that is nothing but a label says nothing at all.
+  const positionLabel = String.raw`\b(?:side\s+[a-h]|parts?\s*\d+|pt\.?\s*\d+|discs?\s*\d+|cd\s*\d+)`
+  const trailingLabel = new RegExp(String.raw`,\s*(?:${positionLabel})$`, "i")
+  const onlyLabel = new RegExp(String.raw`^(?:${positionLabel})(?:\s*,\s*(?:${positionLabel}))*$`, "i")
   let stated = version
   let previous = ""
   while (stated !== previous) {
     previous = stated
-    stated = previous.replace(position, "").trim().replace(/[,\s:;-]+$/, "")
+    stated = previous.replace(trailingLabel, "").trim().replace(/[,\s:;-]+$/, "")
   }
-  if (!stated) return undefined
+  if (!stated || onlyLabel.test(stated)) return undefined
   // Only these three are words a parser reads out of a name; every other version is the file's own.
   if (!/^(?:live|special|dubplate)$/i.test(stated)) return stated
   // The AI read the file, so it is not a guess from the name.

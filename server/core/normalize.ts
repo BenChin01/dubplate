@@ -75,6 +75,8 @@ const SILENT_TAIL = /\s*[([][^()[\]]*[)\]]\s*$/
 const VERSION_WORD = /\b(?:remix(?:es|ed)?|mix(?:ed)?|rmx|version|edit(?:ed)?|dub(?:plate|s)?|vip|refix|bootleg|re-?edit|instrumental|live|extended|acoustic|a[\s_‐-―-]*capp?ella)\b/i
 /** A part that says this is the original recording. */
 const ORIGINAL = /\boriginal\b/i
+/** A part that says it is a remix - what an "Original Vocal Mix" is not. */
+const REMIX_WORD = /\b(?:remix(?:es|ed)?|rmx)\b/i
 /** The whole part is an original label and nothing more: "Original", "Original Mix",
  *  "Original Version". A part that only mentions the original in passing - "(From the Original
  *  Motion Picture Soundtrack)" - says where the recording came from, not what kind it is. */
@@ -87,6 +89,8 @@ const FEAT_CREDIT = /^\s*(?:feat\.?|ft\.?|featuring|w\/)\b/i
 const GENERIC_WORDS = new Set(["remix", "remixed", "mix", "mixed", "rmx", "version", "original", "the", "and", "by", "vs"])
 /** "A cappella" is one word however it is written: "A Cappella", "Acapella", "a-cappella". */
 const ACPELLA = /\ba[\s_‐-―-]*capp?ella\b/gi
+/** A dotted initial - "D.J.", "K.R.S." - is one word, not its letters apart. */
+const DOTTED_INITIAL = /\b(?:\p{L}\.){1,}/gu
 /** Words that only say a recording was re-issued, not which version of it this is. */
 const REISSUE_WORDS = new Set(["remaster", "remastered"])
 /** A part that says a recording was re-issued, however it is written. */
@@ -97,7 +101,8 @@ const YEAR = /^\d{4}$/
 /** A text's words the way versions are weighed: lower case, no accents, no "'s", no generic
  *  words, and letters and digits of every script kept - so "田中 Remix" is not "佐藤 Remix".
  *  A four digit year only drops out of a part that says remaster: "1999 Mix" is a version,
- *  "2024 Remaster" is not. Single letter and digit words otherwise do count. */
+ *  "2024 Remaster" is not. Single letter and digit words otherwise do count - and a dotted
+ *  initial is one of them: "D.J." is "DJ", not "D" and "J". */
 function versionWords(text: string): string[] {
   const reissue = REMASTER.test(text)
   return text
@@ -106,6 +111,7 @@ function versionWords(text: string): string[] {
     .toLowerCase()
     .replace(/['’]s/g, "")
     .replace(ACPELLA, "acapella")
+    .replace(DOTTED_INITIAL, (initials) => initials.replace(/\./g, ""))
     .split(/[^\p{L}\p{N}]+/u)
     .filter((w) => w && !GENERIC_WORDS.has(w) && (!reissue || (!REISSUE_WORDS.has(w) && !YEAR.test(w))))
 }
@@ -216,6 +222,9 @@ export function versionMatch(fileVersion: string | undefined | null, candidateTi
   // named version, weighed like any other. Only a part with no words of its own is this
   // recording, so "Track (Original Sin Remix)" is another version, not the original.
   if (ORIGINAL.test(named) && !have.length) return parts.some((p) => originalOnly(p.text)) ? "same" : "other"
+  // A file that says this is the original, and says something else of its own besides ("Original
+  // Vocal Mix"), is not a part that only says it is a remix ("Vocal Remix").
+  if (ORIGINAL.test(named) && parts.some((p) => REMIX_WORD.test(p.text) && !ORIGINAL.test(p.text))) return "other"
   // A file whose version is only generic words names nobody, so a source that does name one
   // is "named" - not a clash, since the file never claimed a version of its own. A source that
   // says this is the original *is* another version from one the file never claimed to be.
