@@ -115,6 +115,13 @@ describe("versionMatch", () => {
     expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down - 2003 Remaster")).toBe("none")
   })
 
+  // A dashed version with a bracket after it: the dash is read too, so the bracket's words no
+  // longer stand in for the version the file names.
+  it("reads a dashed version a trailing bracket follows", () => {
+    expect(versionMatch("Radio Edit", "Around the World - Kaidi Tatham Remix (Radio Edit)")).toBe("other")
+    expect(versionMatch("Kaidi Tatham Remix - Radio Edit", "Hold It Down - Kaidi Tatham Remix (Radio Edit)")).toBe("same")
+  })
+
   it("reads nested brackets as one part", () => {
     expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down (Kaidi Tatham Remix [2024 Remaster])")).toBe("other")
     expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down (Osunlade's Diaspora Remix [2024 Remaster])")).toBe("same")
@@ -252,6 +259,22 @@ describe("versionMatch", () => {
     expect(versionMatch("Original Vocal Mix", "Afterglow (Vocal Remix)")).toBe("other")
     expect(versionMatch("Original Vocal Mix", "Afterglow (Original Vocal Mix)")).toBe("same")
   })
+
+  // A re-issue is not a version: it says a recording was re-issued, nothing about which one this is.
+  it("says nothing when either side only says the recording was re-issued", () => {
+    expect(versionMatch("2017 Remaster", "Good Life (Remix)")).toBe("none")
+    expect(versionMatch("Original Mix", "Good Life (2017 Remastered Version)")).toBe("none")
+    expect(versionMatch("Original Mix", "Good Life (Original Mix) (2017 Remaster)")).toBe("same")
+  })
+
+  // A file whose version is only the word "live" is this file's own when a part says "live" and no
+  // other version word, and another version when that part says more than that.
+  it("takes a part that says only 'live' as the file's own version", () => {
+    expect(versionMatch("Live", "No Woman, No Cry (Live at the Lyceum)")).toBe("same")
+    expect(versionMatch("Live", "No Woman, No Cry (Live, 1975)")).toBe("same")
+    expect(versionMatch("Live", "X (Live Dub)")).toBe("other")
+    expect(versionMatch("Live", "X (Kaidi Tatham Remix)")).toBe("other")
+  })
 })
 
 describe("versionParts", () => {
@@ -278,6 +301,16 @@ describe("versionParts", () => {
     const title = "Hold It Down - Kaidi Tatham Remix"
     expect(versionParts(title)).toEqual([{ text: "Kaidi Tatham Remix", start: 12, end: 33 }])
     expect(title.slice(12, 33)).toBe(" - Kaidi Tatham Remix")
+  })
+
+  // Only the text after the *last* " - " is a version part, however many dashes a title has.
+  it("reads only the last dash part of a title with several dashes", () => {
+    const title = "Love Is the Message - The Love I Lost - Danny Krivit Edit"
+    expect(versionParts(title)).toHaveLength(1)
+    expect(versionParts(title)).toEqual([{ text: "Danny Krivit Edit", start: 37, end: 57 }])
+    expect(title.slice(37, 57)).toBe(" - Danny Krivit Edit")
+    expect(versionMatch("Danny Krivit Edit", title)).toBe("same")
+    expect(versionMatch("Kaidi Tatham Edit", title)).toBe("other")
   })
 
   // 9. A trailing remaster/year bracket doesn't hide the " - X Remix" part before it.
