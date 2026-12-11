@@ -97,12 +97,15 @@ const DOTTED_INITIAL = /\b(?:\p{L}\.){1,}/gu
 /** Words that only say a recording was re-issued, not which version of it this is. */
 const REISSUE_WORDS = new Set(["remaster", "remastered"])
 /** Words that lead into a verb rather than naming a version: when one of these sits right before
- *  "live", "live" is the song's own words - "(Where We Live)", "(I Live)" - and not a version.
- *  Compared after "'" and "’" go, so "can't" is "cant" and "you'll" is "youll". */
+ *  "live" and only whitespace joins them, "live" is the song's own words - "(Where We Live)",
+ *  "(I Live)", "(Let Me Live)" - and not a version. A lead-in word joined to "live" by
+ *  punctuation is no lead-in at all: "(Part I - Live)", "(Pt. I, Live)" and "(Act I: Live)" are
+ *  live versions. Compared after "'" and "’" go, so "can't" is "cant" and "you'll" is "youll". */
 const SONG_WORDS_LIVE = new Set([
   "i", "we", "you", "they", "he", "she", "it", "to", "will", "would", "can", "could", "must",
   "should", "shall", "may", "might", "let", "gotta", "wanna", "gonna", "ill", "well", "youll",
   "theyll", "never", "still", "just", "really", "always", "cant", "wont", "dont", "lets",
+  "me", "us", "him", "her", "them", "em", "only", "long",
 ])
 /** A part that says a recording was re-issued, however it is written. */
 const REMASTER = /\bremaster(?:ed)?\b/i
@@ -143,11 +146,15 @@ export function namesNobody(version: string | undefined | null): boolean {
 /** "A Cappella" however ACPELLA spells it, matched without the state of a global regex. */
 const ACPELLA_TEST = new RegExp(ACPELLA.source, "i")
 
-/** Each kind of version a text may name, matched however it is written. "version" names no kind. */
+/** Each kind of version a text may name, matched however it is written. "version" names no kind,
+ *  and a bare "mix" is a kind of its own: "Remix" and "Mix" are different versions. */
 const KIND_MATCHES: [string, RegExp][] = [
   ["reedit", /\bre[\s_-]?edit(?:ed)?\b/i],
   ["edit", /(?<!\bre[\s_-]?)\bedit(?:ed)?\b/i],
-  ["remix", /\b(?:remix(?:es|ed)?|mix(?:es|ed)?|rmx)\b/i],
+  // \b alone keeps "remix" out of the "mix" kind - there is no boundary inside it.
+  ["remix", /\b(?:remix(?:es|ed)?|rmx)\b/i],
+  ["mix", /\bmix(?:es|ed)?\b/i],
+  ["original", ORIGINAL],
   ["dub", /\bdub(?:plate|s)?\b/i],
   ["vip", /\bvip\b/i],
   ["refix", /\brefix\b/i],
@@ -159,10 +166,10 @@ const KIND_MATCHES: [string, RegExp][] = [
   ["acapella", ACPELLA_TEST],
 ]
 
-/** The kinds of version a text names: remix (also mix, mixed, remixes, remixed, rmx), edit
- *  (edited), reedit (re-edit, re edit, reedit), dub (dubs, dubplate), vip, refix, bootleg,
- *  instrumental, live, extended, acoustic, acapella (every spelling ACPELLA matches).
- *  "version" names no kind. */
+/** The kinds of version a text names: remix (remix, remixes, remixed, rmx) and mix (mix, mixes,
+ *  mixed) each a kind of their own, original, edit (edited), reedit (re-edit, re edit, reedit),
+ *  dub (dubs, dubplate), vip, refix, bootleg, instrumental, live, extended, acoustic, acapella
+ *  (every spelling ACPELLA matches). "version" names no kind. */
 export function versionKinds(text: string | undefined | null): Set<string> {
   const kinds = new Set<string>()
   const t = text ?? ""
@@ -170,18 +177,15 @@ export function versionKinds(text: string | undefined | null): Set<string> {
   return kinds
 }
 
-/** Whether every version part of title names at least every kind named does, and named names at
- *  least one kind: "Remix" and "Calibre Remix" agree; "Remix" and "Live at Wembley" do not. */
+/** Whether named names at least one kind and every version part of title names exactly the same
+ *  kinds - no more and no fewer: "Remix" agrees with "Calibre Remix" but not with "Original Mix",
+ *  "Radio Mix", "Live Mix", "Instrumental Mix", "Calibre Remix Edit" or a live one. */
 export function sameKindAs(named: string | undefined | null, title: string | undefined | null): boolean {
   const have = versionKinds(named)
   if (!have.size) return false
   const parts = versionParts(title)
   if (!parts.length) return false
-  return parts.every((p) => {
-    const theirs = versionKinds(p.text)
-    for (const k of have) if (!theirs.has(k)) return false
-    return true
-  })
+  return parts.every((p) => sameWords([...have], [...versionKinds(p.text)]))
 }
 
 export interface TitleVersionPart {
@@ -308,23 +312,25 @@ function originalOnly(text: string): boolean {
   return ORIGINAL.test(text) && versionWords(text).length === 0
 }
 
-/** Whether a part whose only version word is "live" is the song's own words: the word right before "live" is
- *  one that leads into a verb ("we", "I", "to", "will", ...) - "(Where We Live)" is the song's words, while
- *  "(Recorded Live)", "(BBC Live)" and "(1994 Live)" are live versions. A part ending in "version" is always a
- *  version. */
+/** "live", as a word of its own - every one of them is found, so the last is the one weighed. */
+const LIVE_WORD = /\blive\b/gi
+
+/** Whether a part whose only version word is "live" is the song's own words: the word right before
+ *  the *last* "live" leads into a verb ("we", "I", "to", "will", ...) and only whitespace joins it
+ *  to "live" - "(Where We Live)" is the song's words, while "(Recorded Live)", "(BBC Live)",
+ *  "(1994 Live)", "(Part I - Live)" and "(Act I: Live)" are live versions. A part ending in
+ *  "version" is always a version. */
 function songWordsLive(text: string): boolean {
   // A part that ends in "version" says which version this is, whatever sits before "live".
   if (/version$/i.test(text.trim())) return false
-  const words = text
-    .replace(/['’]/g, "")
-    .trim()
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter(Boolean)
-    .map((w) => w.toLowerCase())
+  const s = text.replace(/['’]/g, "")
+  const last = [...s.matchAll(LIVE_WORD)].pop()
   // Nothing before "live" - "(Live)", "(Live at Wembley)" - is no song words.
-  const at = words.lastIndexOf("live")
-  if (at <= 0) return false
-  return SONG_WORDS_LIVE.has(words[at - 1])
+  if (!last) return false
+  // Only whitespace joins the lead-in word to "live"; a "-", a "," or a ":" says something else.
+  const joined = s.slice(0, last.index).match(/([\p{L}\p{N}]+)[\s]+$/u)
+  if (!joined) return false
+  return SONG_WORDS_LIVE.has(joined[1].toLowerCase())
 }
 
 /** Whether a part says only that the recording was live: "live" is the only version word in it,

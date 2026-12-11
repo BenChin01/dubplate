@@ -206,6 +206,16 @@ describe("versionParts", () => {
     expect(versionParts("Song (Where We Live)")).toEqual([])
     expect(versionParts("Song (The Way We Live)")).toEqual([])
     expect(versionParts("Song (I Live)")).toEqual([])
+    expect(versionParts("Song (Let Me Live)")).toEqual([])
+    expect(versionParts("Song (Let Us Live)")).toEqual([])
+    expect(versionParts("Song (You Only Live Twice)")).toEqual([])
+    expect(versionParts("Song (Long Live the King)")).toEqual([])
+  })
+
+  it("reads a live version where punctuation joins the words before it", () => {
+    expect(versionParts("Song (Part I - Live)").map((p) => p.text)).toEqual(["Part I - Live"])
+    expect(versionParts("Song (Pt. I, Live)").map((p) => p.text)).toEqual(["Pt. I, Live"])
+    expect(versionParts("Song (Act I: Live)").map((p) => p.text)).toEqual(["Act I: Live"])
   })
 
   it("reads a re-issue that also names the recording it is", () => {
@@ -222,17 +232,26 @@ describe("versionParts", () => {
 
 describe("versionKinds and sameKindAs", () => {
   it("names the kinds of version a text says", () => {
-    expect([...versionKinds("Remix")]).toEqual(["remix"])
-    expect([...versionKinds("Calibre Remix")]).toEqual(["remix"])
-    expect([...versionKinds("Original Mix")]).toEqual(["remix"])
-    expect([...versionKinds("Original Version")]).toEqual([])
-    expect([...versionKinds("Live at Wembley")]).toEqual(["live"])
-    expect([...versionKinds("Calibre Re-Edit Dubplate VIP")].sort()).toEqual(["dub", "reedit", "vip"])
+    expect([...versionKinds("Remix")].sort()).toEqual(["remix"].sort())
+    expect([...versionKinds("Calibre Remix")].sort()).toEqual(["remix"].sort())
+    expect([...versionKinds("Mix")].sort()).toEqual(["mix"].sort())
+    expect([...versionKinds("Mixes")].sort()).toEqual(["mix"].sort())
+    expect([...versionKinds("Original Mix")].sort()).toEqual(["mix", "original"].sort())
+    expect([...versionKinds("Original Version")].sort()).toEqual(["original"].sort())
+    expect([...versionKinds("Live Mix")].sort()).toEqual(["live", "mix"].sort())
+    expect([...versionKinds("Live at Wembley")].sort()).toEqual(["live"].sort())
+    expect([...versionKinds("Calibre Re-Edit Dubplate VIP")].sort()).toEqual(["dub", "reedit", "vip"].sort())
   })
 
-  it("agrees only on the same kind of version", () => {
+  it("agrees only when every part names exactly the same kinds", () => {
     expect(sameKindAs("Remix", "Missing (Calibre Remix)")).toBe(true)
-    expect(sameKindAs("Remix", "Missing (Original Mix)")).toBe(true)
+    expect(sameKindAs("Remix", "Missing (Original Mix)")).toBe(false)
+    expect(sameKindAs("Remix", "Missing (Radio Mix)")).toBe(false)
+    expect(sameKindAs("Remix", "Missing (Live Mix)")).toBe(false)
+    expect(sameKindAs("Remix", "Missing (Instrumental Mix)")).toBe(false)
+    expect(sameKindAs("Remix", "Missing (Calibre Remix Edit)")).toBe(false)
+    expect(sameKindAs("Remix", "Missing (Original Mix, 2011 Remastered Version)")).toBe(false)
+    expect(sameKindAs("Edit", "Missing (Live Edit)")).toBe(false)
     expect(sameKindAs("Remix", "Missing (Live at Wembley)")).toBe(false)
     expect(sameKindAs("Remix", "Missing")).toBe(false)
     expect(sameKindAs("Version", "Missing (Calibre Remix)")).toBe(false)
