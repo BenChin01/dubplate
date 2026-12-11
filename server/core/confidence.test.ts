@@ -277,6 +277,119 @@ describe("scoreTrack", () => {
     expect(d.status).toBe("matched")
     expect(d.warnings.join(" ")).not.toMatch(/may be a live recording/)
   })
+
+  // ---- a possible live recording is never auto-matched silently ----
+  it("sends a cut version part with no audio behind it to review", () => {
+    // Control first: the very same input, only the sources name the file's own version. It has to
+    // auto-match, so the review below is the cut's doing and not a low score.
+    const scored = (titles: [Candidate["source"], string][]) =>
+      scoreTrack(
+        input({
+          ai: ai({ artists: ["Tenor Saw"], title: "Missing", version: "Remix", confidence: 0.95 }),
+          context: { filename: "Missing (Remix).mp3", folders: [], preferOwnRelease: false },
+          duration: 180,
+          candidates: titles.map(([source, title]) => cand(source, "Tenor Saw", title, { duration: 181 })),
+        })
+      )
+    expect(scored([["musicbrainz", "Missing (Remix)"], ["discogs", "Missing (Remix)"], ["itunes", "Missing (Remix)"]]).status).toBe("matched")
+    const d = scored([["musicbrainz", "Missing (Radio Edit)"], ["discogs", "Missing (Radio Edit)"], ["itunes", "Missing (Radio Edit)"]])
+    expect(d.status).toBe("review")
+    expect(d.warnings.find((w) => w.startsWith('Took "(Radio Edit)" out'))).toBeDefined()
+  })
+
+  it("flags a hit naming a live place the file never named", () => {
+    // Control first: the same hit under the file's own title must auto-match.
+    const scored = (titles: string[]) =>
+      scoreTrack(
+        input({
+          ai: ai({ artists: ["Tenor Saw"], title: "Song", confidence: 0.95 }),
+          context: { filename: "Song (Live in London).mp3", folders: [], preferOwnRelease: false },
+          duration: 180,
+          candidates: titles.map((title) => cand("acoustid", "Tenor Saw", title, { fingerprint: true, sourceScore: 0.97, duration: 181 })),
+        })
+      )
+    expect(scored(["Song"]).status).toBe("matched")
+    const d = scored(["Song (Live in Paris)"])
+    expect(d.status).toBe("review")
+    expect(d.warnings.join(" ")).toMatch(/may be a live recording/)
+  })
+
+  it("sees the live words inside a nested bracket", () => {
+    // Control first: the same hit under the file's own title must auto-match.
+    const scored = (titles: string[]) =>
+      scoreTrack(
+        input({
+          ai: ai({ artists: ["Tenor Saw"], title: "Song", confidence: 0.95 }),
+          context: { filename: "Song.mp3", folders: [], preferOwnRelease: false },
+          duration: 180,
+          candidates: titles.map((title) => cand("acoustid", "Tenor Saw", title, { fingerprint: true, sourceScore: 0.97, duration: 181 })),
+        })
+      )
+    expect(scored(["Song"]).status).toBe("matched")
+    const d = scored(["Song ([1998] Live in Paris)"])
+    expect(d.status).toBe("review")
+    expect(d.warnings.join(" ")).toMatch(/may be a live recording/)
+  })
+
+  it("sees the live words inside a nested bracket when the file names a version of its own", () => {
+    const d = scoreTrack(
+      input({
+        ai: ai({ artists: ["Tenor Saw"], title: "Song", confidence: 0.95 }),
+        context: { filename: "Song (Live in London).mp3", folders: [], preferOwnRelease: false },
+        duration: 180,
+        candidates: [cand("acoustid", "Tenor Saw", "Song ([1998] Live in Paris)", { fingerprint: true, sourceScore: 0.97, duration: 181 })],
+      })
+    )
+    expect(d.status).toBe("review")
+    expect(d.warnings.join(" ")).toMatch(/may be a live recording/)
+  })
+
+  it("flags a hit after a dash that names another version as a clash, not a maybe-live", () => {
+    // versionParts reads "Live in Paris" after a dash as a version part, so versionMatch sees this as
+    // a clash with the file's own "(Calibre Remix)" - the audio warning, not the live one.
+    const d = scoreTrack(
+      input({
+        ai: ai({ artists: ["Tenor Saw"], title: "Song", version: "Calibre Remix", confidence: 0.95 }),
+        context: { filename: "Song (Calibre Remix).mp3", folders: [], preferOwnRelease: false },
+        duration: 180,
+        candidates: [cand("acoustid", "Tenor Saw", "Song - Live in Paris", { fingerprint: true, sourceScore: 0.97, duration: 181 })],
+      })
+    )
+    expect(d.status).toBe("review")
+    expect(d.warnings.find((w) => w.startsWith('The audio matches "Song - Live in Paris"'))).toBeDefined()
+  })
+
+  it("flags text sources alone naming a live recording the file never named", () => {
+    // Control first: the same three sources naming the file's own title must auto-match.
+    const scored = (title: string) =>
+      scoreTrack(
+        input({
+          ai: ai({ artists: ["Tenor Saw"], title: "Song", confidence: 0.95 }),
+          context: { filename: "Song.mp3", folders: [], preferOwnRelease: false },
+          duration: 180,
+          candidates: [
+            cand("musicbrainz", "Tenor Saw", title, { duration: 181 }),
+            cand("discogs", "Tenor Saw", title, { duration: 181 }),
+            cand("itunes", "Tenor Saw", title, { duration: 181 }),
+          ],
+        })
+      )
+    expect(scored("Song").status).toBe("matched")
+    const d = scored("Song (Live in Paris)")
+    expect(d.status).toBe("review")
+    expect(d.warnings.join(" ")).toMatch(/may be a live recording/)
+  })
+
+  it("does not flag a hit saying the very live place the file named", () => {
+    const d = scoreTrack(
+      input({
+        ai: ai({ artists: ["Tenor Saw"], title: "Song", version: "Live in Paris" }),
+        context: { filename: "Song (Live in Paris).mp3", folders: [], preferOwnRelease: false },
+        candidates: [cand("acoustid", "Tenor Saw", "Song (Live in Paris)", { fingerprint: true, sourceScore: 0.97 })],
+      })
+    )
+    expect(d.warnings.join(" ")).not.toMatch(/may be a live recording/)
+  })
 })
 
 describe("versionParts", () => {

@@ -86,17 +86,52 @@ function saysOnlyLive(text: string): boolean {
   return /\blive\b/i.test(text) && !OTHER_VERSION_WORDS.test(text)
 }
 
-/** What a piece of text says inside its brackets, trimmed. */
+/** What a piece of text says inside its top-level brackets, nested brackets kept as written:
+ *  "Song ([1998] Live in Paris)" says "[1998] Live in Paris". An unclosed bracket gives nothing. */
 function bracketTexts(text: string): string[] {
-  return (text.match(/[([]([^)\]]*)[)\]]/g) ?? []).map((raw) => raw.replace(/^[([]/, "").replace(/[)\]]$/, "").trim())
+  const out: string[] = []
+  let depth = 0
+  let open = -1
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charAt(i)
+    if (ch === "(" || ch === "[") {
+      depth++
+      if (depth === 1) open = i + 1
+    } else if (ch === ")" || ch === "]") {
+      // A closer with nothing open is the text's own words, not a bracket.
+      if (!depth) continue
+      depth--
+      // Only the closer that empties the brackets hands over the part: an inner one must not forget
+      // where the outer bracket began, or "Song ([1998] Live in Paris)" loses its part altogether.
+      if (!depth) {
+        out.push(text.slice(open, i).trim())
+        open = -1
+      }
+    }
+  }
+  return out
 }
 
-/** The brackets a source's title has saying "live" that the strict live rule keeps as the song's
- *  own words - "(Live in Paris)", "(Where We Live)". Such a hit may be a live recording that
- *  versionMatch can never see as a clash, so it is never enough on its own to auto-match. */
+const FILE_EXTENSION = /\.(?:mp3|flac|wav|m4a|aiff|ogg)$/i
+
+/** Everything a piece of text says in its brackets, plus what it says after the last " - " (or " – ")
+ *  separator once a trailing file extension is off: "Song - Live in Paris" says "Live in Paris" too. */
+function titleParts(text: string): string[] {
+  const parts = bracketTexts(text)
+  const tail = text.replace(FILE_EXTENSION, "").trim().split(/ - | – /)
+  if (tail.length > 1) {
+    const last = (tail[tail.length - 1] ?? "").trim()
+    if (last) parts.push(last)
+  }
+  return parts
+}
+
+/** What a source's title says about being live - in a bracket or after a dash - that the strict live
+ *  rule keeps as the song's own words - "(Live in Paris)", "Song - Live in Paris". Such a hit may be a
+ *  live recording that versionMatch can never see as a clash, so it is never enough on its own to auto-match. */
 function liveBracketTexts(title: string): string[] {
   const kept = new Set(versionParts(title).map((p) => p.text.trim().toLowerCase()))
-  return bracketTexts(title).filter((part) => /\blive\b/i.test(part) && !kept.has(part.toLowerCase()))
+  return titleParts(title).filter((part) => /\blive\b/i.test(part) && !kept.has(part.toLowerCase()))
 }
 
 /** The version parts of a title that name a *different* version than the file's, or one it never named:
@@ -474,15 +509,21 @@ export function scoreTrack(input: ScoreInput): Decision {
     if (clashes.some((c) => c.pinned)) reading = { ...reading, version: undefined }
     warnings.push(`The audio matches "${clashedWith.title}", but the file's name says "${stated}": check which version this is`)
   }
-  // What the file says about itself before any source's spelling replaced it: the name it came with
-  // and the title it was read as.
-  const fileBrackets = new Set([baseReading.title, input.context?.filename, input.tags.title].flatMap((t) => bracketTexts(t ?? "")).map((t) => t.toLowerCase()))
-  // A heard hit naming a recording the strict live rule keeps as the song's own words may be a live
+  // What the file says about itself before any source's spelling replaced it: the name it came with and
+  // its own title tag - never the reading's title, which is the AI's, not the file's.
+  const fileBrackets = new Set([input.context?.filename, input.tags.title].flatMap((t) => titleParts(t ?? "")).map((t) => t.toLowerCase()))
+  if (stated) fileBrackets.add(stated.trim().toLowerCase())
+  // A hit naming a recording the strict live rule keeps as the song's own words may be a live
   // recording: versionMatch can't see it as a clash, so it is flagged for a look rather than being
-  // auto-matched on. One is enough to say so - unless the file's own name says the very same thing,
-  // in which case it is the song's words, not another recording.
-  const maybeLiveHits = heardHits.filter((c) => !clashes.includes(c) && liveBracketTexts(c.title).some((b) => !fileBrackets.has(b.toLowerCase())))
-  if (maybeLiveHits.length && !/\blive\b/i.test(stated ?? "")) {
+  // auto-matched on. One is enough to say so - unless the file says the very same part itself, in
+  // which case it is the song's words, not another recording. The source chosen for the spelling is
+  // checked too: with no audio behind the decision, the text search is the only thing pointing at a
+  // live take, so a "live" part in it is never auto-matched on either.
+  const liveChecked: Candidate[] = heardHits.filter((c) => !clashes.includes(c))
+  const spellingRep = basis === "sources" ? best?.rep : undefined
+  if (spellingRep && !spellingRep.pinned && !spellingRep.fingerprint) liveChecked.push(spellingRep)
+  const maybeLiveHits = liveChecked.filter((c) => liveBracketTexts(c.title).some((b) => !fileBrackets.has(b.toLowerCase())))
+  if (maybeLiveHits.length) {
     maybeLive = true
     warnings.push(`The audio matches "${maybeLiveHits[0].title}", which may be a live recording: check which version this is`)
   }
