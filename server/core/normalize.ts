@@ -115,8 +115,17 @@ function versionWords(text: string): string[] {
     .replace(/['’]s/g, "")
     .replace(ACPELLA, "acapella")
     .replace(DOTTED_INITIAL, (initials) => initials.replace(/\./g, ""))
+    // "Re-edit" and "re edit" are the same word as "reedit".
+    .replace(/\bre[\s-]edit\b/gi, "reedit")
     .split(/[^\p{L}\p{N}]+/u)
     .filter((w) => w && !GENERIC_WORDS.has(w) && (!reissue || (!REISSUE_WORDS.has(w) && !YEAR.test(w))))
+}
+
+/** Whether a version names nobody: no words of its own once the generic ones go ("Remix", "Mix",
+ *  or nothing at all). Such a version says which kind of recording this is and no more, so it is
+ *  no clash with a source that does name one - the source's name is all there is to go on. */
+export function namesNobody(version: string | undefined | null): boolean {
+  return versionWords(version ?? "").length === 0
 }
 
 export interface TitleVersionPart {
@@ -138,10 +147,12 @@ function titleTextFollows(s: string, from: number): boolean {
  * and a source's trailing " - <text>". start/end cover the whole part, brackets and
  * " - " and all, so a caller can cut the part back out of the title. A bracket at the very
  * start of a title is the title's own, unless only other bracketed parts follow it, and then
- * the whole title is a version part; a bracket at the very end that says nothing about the
- * version - a re-issue, or a featuring credit - never hides the part in front of it. Brackets at
- * the very end that do name a version of their own cannot hide a dashed version in front of them
- * either - where the dash alone named nothing, both parts are named.
+ * the whole title is a version part; a bracket whose only version word is "live" and which does
+ * not lead with it is the song's own words ("(Where We Live)"), not a version part; a bracket at
+ * the very end that says nothing about the version - a re-issue, or a featuring credit - never
+ * hides the part in front of it. Brackets at the very end that do name a version of their own
+ * cannot hide a dashed version in front of them either - where the dash alone named nothing, both
+ * parts are named.
  */
 export function versionParts(title: string | undefined | null): TitleVersionPart[] {
   const s = title ?? ""
@@ -153,11 +164,15 @@ export function versionParts(title: string | undefined | null): TitleVersionPart
     // A part that only says the recording was re-issued names no version: "(2017 Remastered
     // Version)" is not a version part, it says where the recording came from.
     if (REMASTER.test(m[1]) && versionWords(m[1]).length === 0) continue
+    // A part whose only version word is "live" and which does not lead with it is the song's own
+    // words, not a version: "(Where We Live)" is no version, while "(Live)" and "(Live at
+    // Wembley)" are.
+    if (liveOnly(m[1]) && !/^\s*live/i.test(m[1])) continue
     if (isVersionPart(m[1])) out.push({ text: m[1], start: m.index, end: m.index + m[0].length })
   }
   // Only trailing characters are cut, so the offsets still point into the title as given.
   const dash = TRAILING_DASH.exec(cutSilentTail(s))
-  if (dash && isVersionPart(dash[1])) out.push({ text: dash[1], start: dash.index, end: dash.index + dash[0].length })
+  if (dash && isVersionPart(dash[1]) && !reissueOnly(dash[1])) out.push({ text: dash[1], start: dash.index, end: dash.index + dash[0].length })
   // The dash named nothing - a bracket after it stopped TRAILING_DASH reaching it. Cut every
   // trailing bracket part off the end and read the dash on what is left: "Around the World -
   // Kaidi Tatham Remix (Radio Edit)" names "Kaidi Tatham Remix" as well as "Radio Edit".
@@ -165,7 +180,7 @@ export function versionParts(title: string | undefined | null): TitleVersionPart
     const rest = cutTrailingBrackets(s)
     if (rest !== s) {
       const behind = TRAILING_DASH.exec(rest)
-      if (behind && isVersionPart(behind[1])) out.push({ text: behind[1], start: behind.index, end: behind.index + behind[0].length })
+      if (behind && isVersionPart(behind[1]) && !reissueOnly(behind[1])) out.push({ text: behind[1], start: behind.index, end: behind.index + behind[0].length })
     }
   }
   return out
@@ -213,6 +228,13 @@ function isVersionPart(text: string): boolean {
   return ORIGINAL.test(text) && ORIGINAL_LABEL.test(text.trim())
 }
 
+/** Whether a part only says the recording was re-issued - "(2017 Remastered Version)" or
+ *  " - 2011 Remastered Version": that says a recording was re-issued, not which version of it
+ *  this is, so it names no version. */
+function reissueOnly(text: string): boolean {
+  return REMASTER.test(text) && versionWords(text).length === 0
+}
+
 /** Whether a part says this recording is *the* original: it says "original" and has no words of
  *  its own once the generic ones go - "(Original Sin Remix)" says more than that. */
 function originalOnly(text: string): boolean {
@@ -220,12 +242,14 @@ function originalOnly(text: string): boolean {
 }
 
 /** Whether a part says only that the recording was live: "live" is the only version word in it,
- *  so nothing else tells this recording from another - "(Live at the Lyceum)", not "(Live Dub)". */
+ *  so nothing else tells this recording from another - "(Live at the Lyceum)", not "(Live Dub)".
+ *  A generic "version" does not count as another version word: "(Live Version)" is live only. */
 function liveOnly(text: string): boolean {
   VERSION_WORDS_ALL.lastIndex = 0
   let found: string | undefined
   let count = 0
   for (let m = VERSION_WORDS_ALL.exec(text); m; m = VERSION_WORDS_ALL.exec(text)) {
+    if (m[0].toLowerCase() === "version") continue
     count++
     found = m[0].toLowerCase()
   }

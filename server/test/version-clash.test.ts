@@ -265,6 +265,16 @@ describe("versionMatch", () => {
     expect(versionMatch("2017 Remaster", "Good Life (Remix)")).toBe("none")
     expect(versionMatch("Original Mix", "Good Life (2017 Remastered Version)")).toBe("none")
     expect(versionMatch("Original Mix", "Good Life (Original Mix) (2017 Remaster)")).toBe("same")
+    // A dashed re-issue names no version either.
+    expect(versionMatch("Original Version", "Bohemian Rhapsody - 2011 Remastered Version")).toBe("none")
+  })
+
+  // "re-edit" and "re edit" are the same word as "reedit".
+  it("takes 're-edit', 're edit' and 'reedit' as the same word", () => {
+    expect(versionMatch("Danny Krivit Re-Edit", "Love Is the Message (Danny Krivit Reedit)")).toBe("same")
+    expect(versionMatch("Danny Krivit Re-Edit", "Love Is the Message (Danny Krivit Re-Edit)")).toBe("same")
+    expect(versionMatch("Danny Krivit Re-Edit", "Love Is the Message (Danny Krivit Re Edit)")).toBe("same")
+    expect(versionMatch("Danny Krivit Re-Edit", "Love Is the Message (Kaidi Tatham Remix)")).toBe("other")
   })
 
   // A file whose version is only the word "live" is this file's own when a part says "live" and no
@@ -274,6 +284,8 @@ describe("versionMatch", () => {
     expect(versionMatch("Live", "No Woman, No Cry (Live, 1975)")).toBe("same")
     expect(versionMatch("Live", "X (Live Dub)")).toBe("other")
     expect(versionMatch("Live", "X (Kaidi Tatham Remix)")).toBe("other")
+    // A generic "version" says nothing a live recording doesn't already say.
+    expect(versionMatch("Live Version", "About a Girl (Live Version)")).toBe("same")
   })
 })
 
@@ -295,6 +307,14 @@ describe("versionParts", () => {
     expect(versionParts(title)).toEqual([{ text: "Kaidi Tatham Remix (2024 Remaster)", start: 13, end: 49 }])
     expect(title.slice(13, 49)).toBe("(Kaidi Tatham Remix (2024 Remaster))")
     expect(versionParts("Hold It Down (Remix (Radio Edit))")).toEqual([{ text: "Remix (Radio Edit)", start: 13, end: 33 }])
+  })
+
+  // "(Where We Live)" is the song's own words: only a part that leads with "live" is a version.
+  it("leaves out a part that only says the song's own words", () => {
+    expect(versionParts("Home (Where We Live) (Radio Edit)")).toHaveLength(1)
+    expect(versionParts("Home (Where We Live) (Radio Edit)")[0]?.text).toBe("Radio Edit")
+    // A part that leads with "live" is a version, however much else it says.
+    expect(versionParts("No Woman, No Cry (Live at Wembley)")).toHaveLength(1)
   })
 
   it("gives a trailing dash part, brackets and \" - \" and all", () => {
@@ -327,6 +347,7 @@ describe("versionParts", () => {
     expect(versionParts("Hold It Down")).toEqual([])
     expect(versionParts("Hold It Down (feat. Ursula Rucker)")).toEqual([])
     expect(versionParts("Hold It Down - 2003 Remaster")).toEqual([])
+    expect(versionParts("Bohemian Rhapsody - 2011 Remastered Version")).toEqual([])
   })
 
   // 2. "original" makes a part a version part only where the whole part is an original label.
@@ -643,5 +664,20 @@ describe("a file's version and a source's version", () => {
       })
     )
     expect(d.title).toMatch(/where we live/i)
+  })
+
+  // A file whose version names nobody ("Missing (Remix)") has no version of its own to argue with:
+  // the audio's remixer is the only name of a version there is, so it stays in the title.
+  it("keeps a fingerprint hit's remixer when the file's version names nobody", () => {
+    const filename = "Missing (Remix).mp3"
+    const d = scoreTrack(
+      input({
+        ai: ai({ artists: ["Someone"], title: "Missing", version: "Remix" }),
+        tags: { title: "Missing" },
+        context: { filename, folders: [], preferOwnRelease: true },
+        candidates: [cand("acoustid", "Someone", "Missing (Todd Terry Remix)", { fingerprint: true, sourceScore: 0.95 })],
+      })
+    )
+    expect(d.title).toContain("Todd Terry")
   })
 })
