@@ -389,6 +389,7 @@ describe("scoreTrack", () => {
     { plainTitle: "Violet", tag: "Ultraviolet (Live)", hit: "Violet (Live)" },
     { plainTitle: "Violet", tag: "Violet - Live Through This", hit: "Violet - Live" },
     { plainTitle: "Violet", tag: "𝟛Violet (Live)", hit: "Violet (Live)" },
+    { plainTitle: "Violet", tag: "İViolet (Live)", hit: "Violet (Live)" },
     { plainTitle: "Song", tag: "Side A: Song – LIVE\tin Paris (1994)", hit: "Song - Live in Paris" },
   ])("reviews $hit when the title tag is $tag", ({ plainTitle, tag, hit }) => {
     const scored = (title: string) =>
@@ -413,6 +414,8 @@ describe("scoreTrack", () => {
     { artist: "Tenor Saw", title: "Song (Live in Paris)", filename: "Song.mp3", tags: { title: "Song (Live in Paris)" } },
     { artist: "Hole", title: "Violet - Live", filename: "03_VIOLET  —  LIVE.mp3", tags: {} },
     { artist: "Tenor Saw", title: "Song - Live in Paris", filename: "Song.mp3", tags: { title: "Side A: Song – LIVE\tin Paris" } },
+    { artist: "Tenor Saw", title: "Song - Live in Paris", filename: "Song—Live in Paris.mp3", tags: {} },
+    { artist: "Tenor Saw", title: "Café (Live)", filename: "Cafe\u0301 (Live).mp3", tags: {} },
     { artist: "Hole", title: "Violet (Live)", filename: "03.Violet (Live).mp3", tags: {} },
   ])("accepts the live title $title from the filename or title tag", ({ artist, title, filename, tags }) => {
     const d = scoreTrack(

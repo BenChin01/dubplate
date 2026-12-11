@@ -96,7 +96,13 @@ function flat(text: string): string {
 
 /** Preserve title punctuation when comparing the file's spelling with a source's. */
 function same(text: string): string {
-  return text.toLowerCase().replace(/[–—]/g, "-").replace(/\s+/g, " ").trim()
+  return text
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/[–—]/g, "-")
+    .replace(/\s*-\s*/g, " - ")
+    .replace(/\s+/g, " ")
+    .trim()
 }
 
 /** Whether a hit says "live" as a whole word: "(Live)", "— Live in Paris" and "03 - Live - …" all say it,
@@ -111,7 +117,7 @@ function fileSaysTheSame(input: ScoreInput, title: string): boolean {
   if (!hit) return false
   const matches = (text: string) => {
     const normalized = same(text)
-    return normalized === hit || (normalized.endsWith(hit) && /[^\p{L}\p{N}]$/u.test(normalized.slice(0, -hit.length)))
+    return normalized === hit || (normalized.endsWith(hit) && /[^\p{L}\p{M}\p{N}]$/u.test(normalized.slice(0, -hit.length)))
   }
   const stem = (input.context?.filename ?? "").replace(/\.[^./\\]+$/, "")
   return matches(input.tags.title ?? "") || matches(stem)
