@@ -35,9 +35,11 @@ function input(over: Partial<ScoreInput>): ScoreInput {
 
 /** The real file: a named version in the file's name, the AI reading it. */
 function realFile(over: Partial<ScoreInput>): ScoreInput {
+  const filename = "4hero - Hold It Down - 04 - Hold It Down (Osunlade's Diaspora remix).mp3"
   return input({
-    heuristic: parseFilename("4hero - Hold It Down - 04 - Hold It Down (Osunlade's Diaspora remix).mp3"),
+    heuristic: parseFilename(filename),
     ai: ai({ artists: ["4hero"], title: "Hold It Down", version: "Osunlade's Diaspora Remix", confidence: 0.9 }),
+    context: { filename, folders: [], preferOwnRelease: true },
     ...over,
   })
 }
@@ -378,14 +380,46 @@ describe("a file's version and a source's version", () => {
   })
 
   it("doesn't let a source name a remixer the file never names", () => {
+    const filename = "Hold It Down (Remix).mp3"
     const d = scoreTrack(
       input({
-        heuristic: parseFilename("Hold It Down (Remix).mp3"),
+        heuristic: parseFilename(filename),
         ai: ai({ artists: ["4hero"], title: "Hold It Down", version: "Remix" }),
+        context: { filename, folders: [], preferOwnRelease: true },
         candidates: [cand("musicbrainz", "4hero", "Hold It Down (Kaidi Tatham Remix)")],
       })
     )
     expect(d.title).not.toMatch(/kaidi/i)
+  })
+
+  // A version is only acted on when the file brackets it: a word the parser read out of the name
+  // ("Live Up", the artist "Live") must not let a source's live recording rename the file.
+  it("leaves a title alone when the name only has the word 'Live' in it", () => {
+    const filename = "Bob Marley - Live Up.mp3"
+    const d = scoreTrack(
+      input({
+        heuristic: parseFilename(filename),
+        tags: { artist: "Bob Marley", title: "Live Up" },
+        context: { filename, folders: [], preferOwnRelease: true },
+        candidates: [cand("musicbrainz", "Bob Marley", "Live Up"), cand("deezer", "Bob Marley", "Live Up - Live")],
+      })
+    )
+    expect(d.title).toBe("Live Up")
+    expect(d.version ?? "").not.toMatch(/live.*live/i)
+  })
+
+  it("leaves a title alone when the artist is 'Live'", () => {
+    const filename = "Live - Lightning Crashes.mp3"
+    const d = scoreTrack(
+      input({
+        heuristic: parseFilename(filename),
+        tags: { artist: "Live", title: "Lightning Crashes" },
+        context: { filename, folders: [], preferOwnRelease: true },
+        candidates: [cand("musicbrainz", "Live", "Lightning Crashes"), cand("deezer", "Live", "Lightning Crashes (Live)")],
+      })
+    )
+    expect(d.title).toBe("Lightning Crashes")
+    expect(d.version ?? "").not.toMatch(/live.*live/i)
   })
 
   it("cuts a source's nested version part before it becomes the file's name", () => {

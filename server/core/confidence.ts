@@ -91,6 +91,26 @@ function dropOtherVersions(title: string, fileVersion: string | undefined): stri
   return collapseSpaces(out)
 }
 
+/**
+ * The version the file *writes in brackets*, and nothing else. The filename parser guesses a
+ * version from a word anywhere in a name ("Bob Marley - Live Up", "Live - Lightning Crashes");
+ * a guess is not the file saying what it is, so the version logic acts on nothing until a
+ * bracketed part of the file's own name says it.
+ */
+function statedVersion(version: string | undefined, input: ScoreInput): string | undefined {
+  if (!version) return undefined
+  const texts = [...(input.context?.versionSays ?? [input.context?.filename]), input.tags.title].filter((t): t is string => !!t)
+  const wanted = version.toLowerCase()
+  for (const text of texts) {
+    for (const p of versionParts(text)) {
+      const open = text[p.start]
+      if (open !== "(" && open !== "[") continue
+      if (p.text.toLowerCase().includes(wanted) || versionMatch(version, `x (${p.text})`) === "same") return version
+    }
+  }
+  return undefined
+}
+
 function candidateArtists(c: Candidate): string[] {
   return c.artists?.length ? c.artists : splitArtists(c.artist).artists
 }
@@ -164,6 +184,9 @@ export function scoreTrack(input: ScoreInput): Decision {
       warnings: ["Nothing could be read from this file - no filename structure, tags or AI reading."],
     }
   }
+  // Only the version the file brackets is acted on: the scoring, the representative and the clash
+  // check all look at this, never at a version the parser guessed out of the name.
+  const stated = statedVersion(baseReading.version, input)
 
   // ---- parse agreement ----
   const others = hyps.filter((h) => h !== primary && h.from !== "ai-alt")
@@ -195,7 +218,7 @@ export function scoreTrack(input: ScoreInput): Decision {
       if (c.fingerprint && c.sourceScore) rel = Math.max(rel, c.sourceScore * 0.95)
       // A hit naming a *different* version isn't this file's (a fingerprint is the audio itself);
       // one naming this file's own version is worth a nudge.
-      const vm = versionMatch(baseReading.version, c.title)
+      const vm = versionMatch(stated, c.title)
       if (vm === "other" && !c.fingerprint) rel *= 0.5
       if (vm === "same") rel = Math.min(1, rel + 0.05)
       // A release a person named by its code is this track, whatever the filename says.
@@ -237,7 +260,7 @@ export function scoreTrack(input: ScoreInput): Decision {
       (a, b) =>
         Number(!!b.pinned) - Number(!!a.pinned) ||
         Number(!!b.fingerprint) - Number(!!a.fingerprint) ||
-        versionRank(baseReading.version, a) - versionRank(baseReading.version, b) ||
+        versionRank(stated, a) - versionRank(stated, b) ||
         weightOf(b.source) - weightOf(a.source)
     )[0]
     cl.artist = cl.rep.artist
@@ -334,7 +357,7 @@ export function scoreTrack(input: ScoreInput): Decision {
     }
     if (pinned || sourceMatch >= 0.8 || best.candidates.some((c) => c.fingerprint)) {
       basis = "sources"
-      reading = mergeFromSources(pinned ? { ...reading, artists: [], featuring: [] } : reading, best.rep, best.candidates)
+      reading = mergeFromSources(pinned ? { ...reading, artists: [], featuring: [] } : reading, best.rep, best.candidates, stated)
       // The release a person named says the year and label, not the earliest of the others.
       if (pinned) reading = { ...reading, year: pinned.year ?? reading.year, label: pinned.label ?? reading.label }
     } else {
@@ -358,7 +381,7 @@ export function scoreTrack(input: ScoreInput): Decision {
 
   // Any hit that heard the audio itself, not just the one that became the representative.
   const heardHits = (best?.candidates ?? []).filter((c) => c.fingerprint || c.pinned)
-  const clashes = heardHits.filter((c) => versionMatch(baseReading.version, c.title) === "other")
+  const clashes = heardHits.filter((c) => versionMatch(stated, c.title) === "other")
   const clashedWith = clashes[0]
   if (clashedWith) {
     versionClashWithAudio = true
@@ -366,7 +389,7 @@ export function scoreTrack(input: ScoreInput): Decision {
     // look at, not a reason to rewrite the file's version. Only a release a person pinned replaces
     // it - and any pinned clash does, not only the first one found.
     if (clashes.some((c) => c.pinned)) reading = { ...reading, version: undefined }
-    warnings.push(`The audio matches "${clashedWith.title}", but the file's name says "${baseReading.version}": check which version this is`)
+    warnings.push(`The audio matches "${clashedWith.title}", but the file's name says "${stated}": check which version this is`)
   }
   if (!reading.artists.length) warnings.push("No artist identified")
   if (!reading.title) warnings.push("No title identified")
@@ -621,7 +644,7 @@ function emptyDecision(): Decision {
 }
 
 /** Use the source's spelling for names, but keep what the file tells us about the version. */
-function mergeFromSources(reading: TrackReading, rep: Candidate, cluster: Candidate[]): TrackReading {
+function mergeFromSources(reading: TrackReading, rep: Candidate, cluster: Candidate[], named: string | undefined): TrackReading {
   const repSplit = rep.artists?.length ? { artists: rep.artists, featuring: [] as string[] } : splitArtists(rep.artist)
   let artists = reading.artists
   if (repSplit.artists.length) {
@@ -641,7 +664,7 @@ function mergeFromSources(reading: TrackReading, rep: Candidate, cluster: Candid
   // parts naming the other one come out, the rest of the title and the file's own version stay.
   // Only a release a person pinned may rename the version this file says it is: hearing audio
   // that names another version doesn't make that version this file's.
-  if (!rep.pinned) title = dropOtherVersions(title, reading.version)
+  if (!rep.pinned) title = dropOtherVersions(title, named)
   // Pull "feat." out of the source title into featuring.
   const featuring = [...(reading.featuring ?? [])]
   const feat = title.match(/\s*[([]\s*(?:feat\.?|ft\.?|featuring)\s+([^)\]]+)[)\]]/i)
