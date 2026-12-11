@@ -92,21 +92,33 @@ function dropOtherVersions(title: string, fileVersion: string | undefined): stri
 }
 
 /**
- * The version the file *writes in brackets*, and nothing else. The filename parser guesses a
- * version from a word anywhere in a name ("Bob Marley - Live Up", "Live - Lightning Crashes");
- * a guess is not the file saying what it is, so the version logic acts on nothing until a
- * bracketed part of the file's own name says it.
+ * The version this file really states. A trailing position label ("Part 1", "CD 2") is dropped;
+ * anything else stands as it is, except the words a filename parser only guesses ("Live",
+ * "Special", "Dubplate") - those need the file to say them, as a whole word, in brackets or in
+ * the last " - " segment of its own name.
  */
-function statedVersion(version: string | undefined, input: ScoreInput): string | undefined {
+function statedVersion(version: string | undefined, input: ScoreInput, fromAi = false, readingTitle = ""): string | undefined {
   if (!version) return undefined
   const texts = [...(input.context?.versionSays ?? [input.context?.filename]), input.tags.title].filter((t): t is string => !!t)
-  const wanted = version.toLowerCase()
+  // What the parser appends about where the track sits is not a version: "Remix, Part 1" -> "Remix".
+  const stated = version
+    .replace(/(?:^|[\s,]+)(?:side\s+[a-h]|parts?\s*\d+|pt\.?\s*\d+|discs?\s*\d+|cd\s*\d+)$/i, "")
+    .trim()
+    .replace(/[,\s:;-]+$/, "")
+  if (!stated) return undefined
+  // Only these three are words a parser reads out of a name; every other version is the file's own.
+  if (!/^(?:live|special|dubplate)$/i.test(stated)) return stated
+  // The AI read the file, so it is not a guess from the name.
+  if (fromAi) return stated
+  const says = new RegExp(String.raw`\b${stated}\b`, "i")
   for (const text of texts) {
-    for (const p of versionParts(text)) {
-      const open = text[p.start]
-      if (open !== "(" && open !== "[") continue
-      if (p.text.toLowerCase().includes(wanted) || versionMatch(version, `x (${p.text})`) === "same") return version
-    }
+    const looked = text.replace(/_/g, " ")
+    // (a) written as a whole word inside one of the file's brackets
+    for (const part of looked.match(/\([^()]*\)|\[[^\]]*\]/g) ?? []) if (says.test(part)) return stated
+    // (b) written as a whole word in the last " - " segment, unless that is only the title itself
+    const segments = looked.replace(/\.[a-z0-9]{1,5}$/i, "").split(" - ")
+    const last = segments[segments.length - 1]
+    if (last && last !== readingTitle && !readingTitle.includes(last) && says.test(last)) return stated
   }
   return undefined
 }
@@ -186,7 +198,7 @@ export function scoreTrack(input: ScoreInput): Decision {
   }
   // Only the version the file brackets is acted on: the scoring, the representative and the clash
   // check all look at this, never at a version the parser guessed out of the name.
-  const stated = statedVersion(baseReading.version, input)
+  const stated = statedVersion(baseReading.version, input, primary.from === "ai", baseReading.title)
 
   // ---- parse agreement ----
   const others = hyps.filter((h) => h !== primary && h.from !== "ai-alt")

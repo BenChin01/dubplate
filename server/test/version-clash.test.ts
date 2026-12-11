@@ -511,4 +511,36 @@ describe("a file's version and a source's version", () => {
     expect(d.clusters.length).toBeGreaterThan(0)
     expect(d.clusters[0].candidates.some((c) => c.fingerprint)).toBe(true)
   })
+
+  // "Liverpool" contains "live": the file says "Liverpool Remix", it does not say it is live.
+  it("doesn't take a source's (Live) from a name whose 'live' is only inside 'Liverpool'", () => {
+    const filename = "Live - Lightning Crashes.mp3"
+    const d = scoreTrack(
+      input({
+        heuristic: parseFilename(filename),
+        tags: { artist: "Live", title: "Lightning Crashes (Liverpool Remix)" },
+        context: { filename, folders: [], preferOwnRelease: true },
+        candidates: [cand("musicbrainz", "Live", "Lightning Crashes"), cand("deezer", "Live", "Lightning Crashes (Live)")],
+      })
+    )
+    expect(d.title).not.toMatch(/\(live\)/i)
+  })
+
+  // A version written as the name's last " - " segment is the file's own, whatever the sources say.
+  it("keeps a dash-named version over a trusted source naming another remixer", () => {
+    const filename = "4hero - Hold It Down - Kaidi Tatham Remix.mp3"
+    const d = scoreTrack(
+      input({
+        heuristic: parseFilename(filename),
+        ai: ai({ artists: ["4hero"], title: "Hold It Down", version: "Kaidi Tatham Remix" }),
+        tags: { artist: "4hero", title: "Hold It Down" },
+        context: { filename, folders: [], preferOwnRelease: true },
+        candidates: [
+          cand("musicbrainz", "4hero", "Hold It Down (Osunlade Remix)", { album: "Hold It Down" }),
+          cand("deezer", "4hero", "Hold It Down (Kaidi Tatham Remix)"),
+        ],
+      })
+    )
+    expect(d.title).not.toMatch(/osunlade/i)
+  })
 })
