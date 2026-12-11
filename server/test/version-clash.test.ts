@@ -77,6 +77,14 @@ describe("versionMatch", () => {
     expect(versionMatch("A Remix", "Hold It Down (Special A Remix)")).toBe("named")
   })
 
+  // 8. A cappella is one word, however it is written.
+  it("takes every spelling of a cappella as the same word", () => {
+    expect(versionMatch("A Cappella", "Hold It Down (A-Cappella)")).toBe("same")
+    expect(versionMatch("acappella", "Hold It Down (A Cappella)")).toBe("same")
+    expect(versionMatch("A Cappella", "Hold It Down - Acappella")).toBe("same")
+    expect(versionMatch("A Cappella", "Hold It Down (Kaidi Tatham Remix)")).toBe("other")
+  })
+
   it("keeps an original's own", () => {
     expect(versionMatch("Original Mix", "Hold It Down (Original Mix)")).toBe("same")
     expect(versionMatch("Original Version", "Hold It Down (Original Mix)")).toBe("same")
@@ -122,11 +130,23 @@ describe("versionMatch", () => {
   it("takes a version with words of its own as a named one, not an original", () => {
     expect(versionMatch("Original Sin Remix", "Hold It Down (Original Sin Remix)")).toBe("same")
     expect(versionMatch("Original Sin Remix", "Hold It Down (Kaidi Tatham Remix)")).toBe("other")
-    // Its own words say nothing, so the source's parts name nobody.
-    expect(versionMatch("Original Sin Remix", "Hold It Down (Original Mix)")).toBe("none")
+    // An Original Mix is not any remix, so it is another version, not "none".
+    expect(versionMatch("Original Sin Remix", "Hold It Down (Original Mix)")).toBe("other")
     // The rule the file's own words make plain, unchanged.
     expect(versionMatch("Original", "Hold It Down (Dubplate)")).toBe("other")
     expect(versionMatch("Original Mix", "Hold It Down (Original Mix)")).toBe("same")
+  })
+
+  // 4. Original mixes: a part is the original only when nothing but generic words is left.
+  it("takes a source naming the original as another version from a file that names one", () => {
+    // (a) The part has a word of its own, so it is a named version, not the original.
+    expect(versionMatch("Original Mix", "Hold It Down (Original Sin Remix)")).toBe("other")
+    // (b) A file that names its version is not the source's original.
+    expect(versionMatch("Osunlade's Diaspora Remix", "Track (Original Mix)")).toBe("other")
+    expect(versionMatch("Osunlade's Diaspora Remix", "Track (Original Version)")).toBe("other")
+    // What is still the original, and what is still no clash.
+    expect(versionMatch("Original Mix", "Hold It Down (Original Mix)")).toBe("same")
+    expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down (Remix)")).toBe("none")
   })
 
   // 3. Letters and digits of every script count; a year only drops out of a remaster part.
@@ -144,6 +164,16 @@ describe("versionMatch", () => {
     expect(versionMatch("Remix by Todd Terry", "Hold It Down (Todd Terry Remix)")).toBe("same")
     expect(versionMatch("Todd Terry Remix", "Hold It Down (Remix by Todd Terry)")).toBe("same")
     expect(versionMatch("Remix by Todd Terry", "Hold It Down (Kaidi Tatham Remix)")).toBe("other")
+  })
+
+  // 3. "Remixed", "mixed" and "edited" are generic words like "remix": they never tell one
+  // version from another, however they are written - and they still make a part a version part.
+  it("takes 'remixed', 'mixed' and 'edited' as words that never tell one version from another", () => {
+    expect(versionMatch("Remixed by Osunlade", "Hold It Down (Osunlade Remix)")).toBe("same")
+    expect(versionMatch("Osunlade Remix", "Hold It Down (Remixed by Osunlade)")).toBe("same")
+    expect(versionMatch("Osunlade Mix", "Hold It Down (Mixed by Osunlade)")).toBe("same")
+    expect(versionMatch("Osunlade Edit", "Hold It Down (Edited by Osunlade)")).toBe("same")
+    expect(versionMatch("Remixed by Osunlade", "Hold It Down (Kaidi Tatham Remix)")).toBe("other")
   })
 
   // 5. A candidate's parts are weighed together, as their union.
@@ -190,6 +220,16 @@ describe("versionParts", () => {
     const title = "Hold It Down - Kaidi Tatham Remix"
     expect(versionParts(title)).toEqual([{ text: "Kaidi Tatham Remix", start: 12, end: 33 }])
     expect(title.slice(12, 33)).toBe(" - Kaidi Tatham Remix")
+  })
+
+  // 9. A trailing remaster/year bracket doesn't hide the " - X Remix" part before it.
+  it("reads the dash version a re-issue bracket follows", () => {
+    const title = "Hold It Down - Kaidi Tatham Remix (2024 Remaster)"
+    expect(versionParts(title)).toEqual([{ text: "Kaidi Tatham Remix", start: 12, end: 33 }])
+    expect(title.slice(12, 33)).toBe(" - Kaidi Tatham Remix")
+    expect(versionParts("Hold It Down - Kaidi Tatham Remix [2024 Remaster]")).toEqual([{ text: "Kaidi Tatham Remix", start: 12, end: 33 }])
+    expect(versionMatch("Kaidi Tatham", title)).toBe("same")
+    expect(versionMatch("Osunlade's Diaspora Remix", title)).toBe("other")
   })
 
   it("leaves out a part that isn't a version", () => {

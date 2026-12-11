@@ -67,14 +67,19 @@ export function bareTitle(s: string | undefined | null): string {
 const BRACKET_PART = /[([]((?:[^()[\]]|[([][^()[\]]{0,80}[)\]])*)[)\]]/g
 /** A source's trailing " - <text>" version: "Hold It Down - Kaidi Tatham Remix". */
 const TRAILING_DASH = /\s+-\s+([^()[\]]{0,80})$/
-/** A part that says what kind of recording it is: a remix, a VIP, a dub… ("Dubplate" is its "dub"). */
-const VERSION_PART = /\b(?:remix(?:es|ed)?|mix(?:ed)?|rmx|version|edit|dub(?:plate|s)?|vip|refix|bootleg|re-?edit|instrumental|live|extended|acapella)\b/i
+/** A bracket at the very end of a title: "(2024 Remaster)". */
+const REISSUE_TAIL = /\s*[([][^()[\]]*[)\]]\s*$/
+/** A part that says what kind of recording it is: a remix, a VIP, a dub, a cappella…
+ *  ("Dubplate" is its "dub"; a cappella counts however it is written). */
+const VERSION_PART = /\b(?:remix(?:es|ed)?|mix(?:ed)?|rmx|version|edit(?:ed)?|dub(?:plate|s)?|vip|refix|bootleg|re-?edit|instrumental|live|extended|a[\s_‐-―-]*cappella)\b/i
 /** A part that says this is the original recording. */
 const ORIGINAL = /\boriginal\b/i
 /** A part that's only a featuring credit, however it's written: "(feat. Ursula Rucker)". */
 const FEAT_CREDIT = /^\s*(?:feat\.?|ft\.?|featuring|w\/)\b/i
 /** Words every version shares: they never tell one version from another. */
-const GENERIC_WORDS = new Set(["remix", "mix", "rmx", "version", "edit", "original", "the", "a", "and", "by", "vs"])
+const GENERIC_WORDS = new Set(["remix", "remixed", "mix", "mixed", "rmx", "version", "edit", "edited", "original", "the", "a", "and", "by", "vs"])
+/** "A cappella" is one word however it is written: "A Cappella", "a-cappella", "acappella". */
+const ACPELLA = /\ba[\s_‐-―-]*cappella\b/gi
 /** Words that only say a recording was re-issued, not which version of it this is. */
 const REISSUE_WORDS = new Set(["remaster", "remastered"])
 /** A part that says a recording was re-issued, however it is written. */
@@ -93,6 +98,7 @@ function versionWords(text: string): string[] {
     .replace(/[̀-ͯ]/g, "")
     .toLowerCase()
     .replace(/['’]s/g, "")
+    .replace(ACPELLA, "acapella")
     .split(/[^\p{L}\p{N}]+/u)
     .filter((w) => w && !GENERIC_WORDS.has(w) && (!reissue || (!REISSUE_WORDS.has(w) && !YEAR.test(w))))
 }
@@ -108,7 +114,8 @@ export interface TitleVersionPart {
 /**
  * Every version part a title names: the bracketed ones (one level of nesting included)
  * and a source's trailing " - <text>". start/end cover the whole part, brackets and
- * " - " and all, so a caller can cut the part back out of the title.
+ * " - " and all, so a caller can cut the part back out of the title. A bracket at the
+ * very end that only says a recording was re-issued never hides the part in front of it.
  */
 export function versionParts(title: string | undefined | null): TitleVersionPart[] {
   const s = title ?? ""
@@ -116,14 +123,35 @@ export function versionParts(title: string | undefined | null): TitleVersionPart
   for (const m of s.matchAll(BRACKET_PART)) {
     if (isVersionPart(m[1])) out.push({ text: m[1], start: m.index, end: m.index + m[0].length })
   }
-  const dash = TRAILING_DASH.exec(s)
+  // Only trailing characters are cut, so the offsets still point into the title as given.
+  const dash = TRAILING_DASH.exec(cutReissueTail(s))
   if (dash && isVersionPart(dash[1])) out.push({ text: dash[1], start: dash.index, end: dash.index + dash[0].length })
   return out
+}
+
+/** Cut trailing brackets that only say a recording was re-issued, so the version part in
+ *  front of them can still be read: "Hold It Down - Kaidi Tatham Remix (2024 Remaster)". */
+function cutReissueTail(s: string): string {
+  let end = s.length
+  for (;;) {
+    const m = REISSUE_TAIL.exec(s.slice(0, end))
+    if (!m) return s.slice(0, end)
+    const text = m[0].replace(/^\s*[([]/, "").replace(/\s*[)\]]$/, "")
+    // A part with words of its own names a version, and is left where it is.
+    if (versionWords(text).length) return s.slice(0, end)
+    end -= m[0].length
+  }
 }
 
 /** Whether a bracketed or dashed part says what kind of recording it is. */
 function isVersionPart(text: string): boolean {
   return VERSION_PART.test(text) && !FEAT_CREDIT.test(text)
+}
+
+/** Whether a part says this recording is *the* original: it says "original" and has no words of
+ *  its own once the generic ones go - "(Original Sin Remix)" says more than that. */
+function originalOnly(text: string): boolean {
+  return ORIGINAL.test(text) && versionWords(text).length === 0
 }
 
 /** Two parts name the very same words, however they are ordered. */
@@ -142,7 +170,8 @@ function sameWords(a: string[], b: string[]): boolean {
  * words, in any order - "Radio Edit" is not "(Extended Radio Edit)", and a file whose
  * version is "Osunlade's Diaspora Remix" is not the recording titled "Hold It Down
  * (Kaidi Tatham remix)". A file that names no version of its own ("Remix", or none at
- * all) is never a clash: a source that does name a remixer is "named", not "other".
+ * all) is never a clash: a source that does name a remixer is "named", not "other". A source
+ * naming nothing but the original is another version from one the file names.
  * A candidate's several version parts are weighed as the union of their words, so a
  * re-issue part like "(2024 Remaster)" adds none; parts that together say only "a remix"
  * name nobody, and are no clash against a file that does name its version.
@@ -155,15 +184,17 @@ export function versionMatch(fileVersion: string | undefined | null, candidateTi
   // A file with no version at all says nothing about its own, whoever the source names.
   if (!named) return "none"
   // An original's own, and only when its version says nothing else: "Original Sin Remix" is a
-  // named version, weighed like any other. Only a part that says original is this recording.
-  if (ORIGINAL.test(named) && !have.length) return parts.some((p) => ORIGINAL.test(p.text)) ? "same" : "other"
+  // named version, weighed like any other. Only a part with no words of its own is this
+  // recording, so "Track (Original Sin Remix)" is another version, not the original.
+  if (ORIGINAL.test(named) && !have.length) return parts.some((p) => originalOnly(p.text)) ? "same" : "other"
   // A file whose version is only generic words names nobody, so a source that does name one
   // is "named" - not a clash, since the file never claimed a version of its own.
   if (!have.length) return parts.some((p) => versionWords(p.text).length > 0) ? "named" : "same"
   // The file's words against every part the candidate names, taken together.
   const theirs = uniq(parts.flatMap((p) => versionWords(p.text)))
-  // Parts that together only say it is a remix, edit or dub name nobody, so they are no clash.
-  if (!theirs.length) return "none"
+  // Parts that together only say it is a remix, edit or dub name nobody, so they are no clash -
+  // unless they say it is the original, which is another version from one the file names.
+  if (!theirs.length) return parts.some((p) => originalOnly(p.text)) ? "other" : "none"
   return sameWords(have, theirs) ? "same" : "other"
 }
 
