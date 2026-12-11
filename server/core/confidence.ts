@@ -358,12 +358,14 @@ export function scoreTrack(input: ScoreInput): Decision {
 
   // Any hit that heard the audio itself, not just the one that became the representative.
   const heardHits = (best?.candidates ?? []).filter((c) => c.fingerprint || c.pinned)
-  const clashedWith = heardHits.find((c) => versionMatch(baseReading.version, c.title) === "other")
+  const clashes = heardHits.filter((c) => versionMatch(baseReading.version, c.title) === "other")
+  const clashedWith = clashes[0]
   if (clashedWith) {
     versionClashWithAudio = true
     // The version the file names is the one that stays: audio naming another version is a clash to
-    // look at, not a reason to rewrite the file's version. Only a release a person pinned replaces it.
-    if (clashedWith.pinned) reading = { ...reading, version: undefined }
+    // look at, not a reason to rewrite the file's version. Only a release a person pinned replaces
+    // it - and any pinned clash does, not only the first one found.
+    if (clashes.some((c) => c.pinned)) reading = { ...reading, version: undefined }
     warnings.push(`The audio matches "${clashedWith.title}", but the file's name says "${baseReading.version}": check which version this is`)
   }
   if (!reading.artists.length) warnings.push("No artist identified")

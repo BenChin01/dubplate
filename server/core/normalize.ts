@@ -69,19 +69,24 @@ const BRACKET_PART = /[([]((?:[^()[\]]|[([][^()[\]]{0,80}[)\]])*)[)\]]/g
 const TRAILING_DASH = /\s+-\s+([^()[\]]{0,80})$/
 /** A bracket at the very end of a title: "(2024 Remaster)" or "(feat. Ursula Rucker)". */
 const SILENT_TAIL = /\s*[([][^()[\]]*[)\]]\s*$/
-/** A part that says what kind of recording it is: a remix, a VIP, a dub, an original, an
- *  acoustic, a cappella… ("Dubplate" is its "dub"; a cappella counts however it is written). */
-const VERSION_PART = /\b(?:remix(?:es|ed)?|mix(?:ed)?|rmx|version|edit(?:ed)?|dub(?:plate|s)?|vip|refix|bootleg|re-?edit|instrumental|live|extended|original|acoustic|a[\s_‐-―-]*cappella)\b/i
+/** A part that says what kind of recording it is, "original" apart: a remix, a VIP, a dub, an
+ *  edit, an acoustic, a cappella… ("Dubplate" is its "dub"; a cappella counts however it is
+ *  written - one "p" or two, and with or without a separator: "Acapella", "A Cappella"). */
+const VERSION_WORD = /\b(?:remix(?:es|ed)?|mix(?:ed)?|rmx|version|edit(?:ed)?|dub(?:plate|s)?|vip|refix|bootleg|re-?edit|instrumental|live|extended|acoustic|a[\s_‐-―-]*capp?ella)\b/i
 /** A part that says this is the original recording. */
 const ORIGINAL = /\boriginal\b/i
+/** The whole part is an original label and nothing more: "Original", "Original Mix",
+ *  "Original Version". A part that only mentions the original in passing - "(From the Original
+ *  Motion Picture Soundtrack)" - says where the recording came from, not what kind it is. */
+const ORIGINAL_LABEL = /^(?:the\s+)?original(?:\s+(?:mix|version))?$/i
 /** A part that's only a featuring credit, however it's written: "(feat. Ursula Rucker)". */
 const FEAT_CREDIT = /^\s*(?:feat\.?|ft\.?|featuring|w\/)\b/i
 /** Words every version shares: they never tell one version from another. A letter, an edit and an
  *  edited are words of their own now, so they do tell versions apart: "Mix A" is not "Mix B",
  *  and "Club Edit" is not "Club Mix". */
 const GENERIC_WORDS = new Set(["remix", "remixed", "mix", "mixed", "rmx", "version", "original", "the", "and", "by", "vs"])
-/** "A cappella" is one word however it is written: "A Cappella", "a-cappella", "acappella". */
-const ACPELLA = /\ba[\s_‐-―-]*cappella\b/gi
+/** "A cappella" is one word however it is written: "A Cappella", "Acapella", "a-cappella". */
+const ACPELLA = /\ba[\s_‐-―-]*capp?ella\b/gi
 /** Words that only say a recording was re-issued, not which version of it this is. */
 const REISSUE_WORDS = new Set(["remaster", "remastered"])
 /** A part that says a recording was re-issued, however it is written. */
@@ -163,9 +168,13 @@ function cutSilentTail(s: string): string {
   }
 }
 
-/** Whether a bracketed or dashed part says what kind of recording it is. */
+/** Whether a bracketed or dashed part says what kind of recording it is. "original" only makes a
+ *  part a version part when the whole part is an original label; a part that only mentions the
+ *  original in passing - "(From the Original Motion Picture Soundtrack)" - is no version at all. */
 function isVersionPart(text: string): boolean {
-  return VERSION_PART.test(text) && !FEAT_CREDIT.test(text)
+  if (FEAT_CREDIT.test(text)) return false
+  if (VERSION_WORD.test(text)) return true
+  return ORIGINAL.test(text) && ORIGINAL_LABEL.test(text.trim())
 }
 
 /** Whether a part says this recording is *the* original: it says "original" and has no words of
@@ -208,8 +217,12 @@ export function versionMatch(fileVersion: string | undefined | null, candidateTi
   // recording, so "Track (Original Sin Remix)" is another version, not the original.
   if (ORIGINAL.test(named) && !have.length) return parts.some((p) => originalOnly(p.text)) ? "same" : "other"
   // A file whose version is only generic words names nobody, so a source that does name one
-  // is "named" - not a clash, since the file never claimed a version of its own.
-  if (!have.length) return parts.some((p) => versionWords(p.text).length > 0) ? "named" : "same"
+  // is "named" - not a clash, since the file never claimed a version of its own. A source that
+  // says this is the original *is* another version from one the file never claimed to be.
+  if (!have.length) {
+    if (parts.some((p) => originalOnly(p.text))) return "other"
+    return parts.some((p) => versionWords(p.text).length > 0) ? "named" : "same"
+  }
   // The file's words against every part the candidate names, taken together.
   const theirs = uniq(parts.flatMap((p) => versionWords(p.text)))
   // Parts that together only say it is a remix, edit or dub name nobody, so they are no clash -

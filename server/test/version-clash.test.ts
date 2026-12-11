@@ -86,6 +86,17 @@ describe("versionMatch", () => {
     expect(versionMatch("A Cappella", "Hold It Down (Kaidi Tatham Remix)")).toBe("other")
   })
 
+  // 1. The one-"p" spelling is the same word, and a version part, however it is written.
+  it("takes the one-p spelling of a cappella as a version part and as the same word", () => {
+    expect(versionParts("Hold It Down (Acapella)")).toHaveLength(1)
+    expect(versionParts("Hold It Down (Acapella) (Kaidi Tatham Remix)")).toHaveLength(2)
+    expect(versionMatch("A Cappella", "Hold It Down (Acapella)")).toBe("same")
+    expect(versionMatch("Acapella", "Hold It Down (A Cappella)")).toBe("same")
+    expect(versionMatch("acappella", "Hold It Down (a-cappella)")).toBe("same")
+    expect(versionMatch("Acapella", "Hold It Down - Acapella")).toBe("same")
+    expect(versionMatch("Acapella", "Hold It Down (Kaidi Tatham Remix)")).toBe("other")
+  })
+
   it("keeps an original's own", () => {
     expect(versionMatch("Original Mix", "Hold It Down (Original Mix)")).toBe("same")
     expect(versionMatch("Original Version", "Hold It Down (Original Mix)")).toBe("same")
@@ -150,6 +161,16 @@ describe("versionMatch", () => {
     // What is still the original, and what is still no clash.
     expect(versionMatch("Original Mix", "Hold It Down (Original Mix)")).toBe("same")
     expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down (Remix)")).toBe("none")
+  })
+
+  // 3. A file whose version says only a generic word, against a source naming the original.
+  it("takes a source naming the original as another version from a file naming only a generic word", () => {
+    expect(versionMatch("Remix", "Hold It Down (Original)")).toBe("other")
+    expect(versionMatch("Remix", "Hold It Down (Original Mix)")).toBe("other")
+    expect(versionMatch("Mix", "Hold It Down (Original Version)")).toBe("other")
+    // What the file itself says still stands.
+    expect(versionMatch("Original Mix", "Hold It Down (Original Mix)")).toBe("same")
+    expect(versionMatch("Remix", "Hold It Down")).toBe("none")
   })
 
   // 3. Letters and digits of every script count; a year only drops out of a remaster part.
@@ -260,6 +281,17 @@ describe("versionParts", () => {
     expect(versionParts("Hold It Down")).toEqual([])
     expect(versionParts("Hold It Down (feat. Ursula Rucker)")).toEqual([])
     expect(versionParts("Hold It Down - 2003 Remaster")).toEqual([])
+  })
+
+  // 2. "original" makes a part a version part only where the whole part is an original label.
+  it("takes a part for its 'original' only when the part is only an original label", () => {
+    expect(versionParts("Hold It Down (Original)")).toEqual([{ text: "Original", start: 13, end: 23 }])
+    expect(versionParts("Hold It Down (Original Mix)")).toHaveLength(1)
+    expect(versionParts("Hold It Down (Original Version)")).toHaveLength(1)
+    expect(versionParts("Hold It Down - Original")).toHaveLength(1)
+    expect(versionParts("Hold It Down (From the Original Motion Picture Soundtrack)")).toEqual([])
+    expect(versionParts("Hold It Down (Original Soundtrack)")).toEqual([])
+    expect(versionMatch("Remix", "Hold It Down (From the Original Motion Picture Soundtrack)")).toBe("none")
   })
 
   // 12. A bracket at the very start of a title is the title's own, never a version part.
@@ -399,6 +431,21 @@ describe("a file's version and a source's version", () => {
     const both = `${d.title} ${d.version ?? ""}`.toLowerCase()
     expect(both).toContain("osunlade")
     expect(both).not.toContain("kaidi")
+    expect(d.status).not.toBe("matched")
+    expect(d.warnings.some((w) => w.includes("file's name says"))).toBe(true)
+  })
+
+  // Any clashing hit that is pinned clears the file's version, whoever the first clash is.
+  it("clears the file's version when any clashing hit among the heard hits is pinned", () => {
+    const d = scoreTrack(
+      realFile({
+        candidates: [
+          cand("acoustid", "4hero", "Hold It Down (Kaidi Tatham remix)", { fingerprint: true, sourceScore: 0.95 }),
+          cand("acoustid", "4hero", "Hold It Down (Kaidi Tatham remix)", { fingerprint: true, sourceScore: 0.95, pinned: true }),
+        ],
+      })
+    )
+    expect(d.version).toBeUndefined()
     expect(d.status).not.toBe("matched")
     expect(d.warnings.some((w) => w.includes("file's name says"))).toBe(true)
   })
