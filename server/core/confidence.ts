@@ -86,52 +86,34 @@ function saysOnlyLive(text: string): boolean {
   return /\blive\b/i.test(text) && !OTHER_VERSION_WORDS.test(text)
 }
 
-/** What a piece of text says inside its top-level brackets, nested brackets kept as written:
- *  "Song ([1998] Live in Paris)" says "[1998] Live in Paris". An unclosed bracket gives nothing. */
-function bracketTexts(text: string): string[] {
-  const out: string[] = []
-  let depth = 0
-  let open = -1
-  for (let i = 0; i < text.length; i++) {
-    const ch = text.charAt(i)
-    if (ch === "(" || ch === "[") {
-      depth++
-      if (depth === 1) open = i + 1
-    } else if (ch === ")" || ch === "]") {
-      // A closer with nothing open is the text's own words, not a bracket.
-      if (!depth) continue
-      depth--
-      // Only the closer that empties the brackets hands over the part: an inner one must not forget
-      // where the outer bracket began, or "Song ([1998] Live in Paris)" loses its part altogether.
-      if (!depth) {
-        out.push(text.slice(open, i).trim())
-        open = -1
-      }
-    }
-  }
-  return out
+/** Everything a piece of text says, with the punctuation taken out: lower-case letters and digits only,
+ *  and every run of any other character - a bracket, a dash, an apostrophe, a full stop - becoming one
+ *  space. "Song ([1998] Live in Paris)", "Song - Live in Paris" and "Song—Live in Paris" all say
+ *  "song live in paris"; there is no bracket and no dash left to read. */
+function flat(text: string): string {
+  return text.replace(/[^\p{L}\p{N}]+/gu, " ").trim().toLowerCase()
 }
 
-const FILE_EXTENSION = /\.(?:mp3|flac|wav|m4a|aiff|ogg)$/i
-
-/** Everything a piece of text says in its brackets, plus every segment after the first one a separator
- *  (" - ", " – " or " — ") splits the rest into, once a trailing file extension is off:
- *  "Song - Live in Paris - 2011 Remaster" says "Live in Paris" and "2011 Remaster" too. */
-function titleParts(text: string): string[] {
-  const parts = bracketTexts(text)
-  for (const segment of text.replace(FILE_EXTENSION, "").trim().split(/ - | – | — /).slice(1)) {
-    const trimmed = segment.trim()
-    if (trimmed) parts.push(trimmed)
-  }
-  return parts
+/** The file's own words, and only those: the name it came with, extension off, and its title tag. What a
+ *  source says, and what the AI read into the name, are not the file's words. */
+function fileWords(input: ScoreInput): string[] {
+  return [(input.context?.filename ?? "").replace(/\.[a-z0-9]{1,5}$/i, ""), input.tags.title ?? ""].map(flat).filter(Boolean)
 }
 
-/** Every part of a source's title that says "live" somewhere in it, however it is written - "(Live)",
- *  "(Live in Paris)", "Song - Live in Paris". Any of them the file doesn't say the same way may be a
- *  live recording, so none of them is ever enough on its own to auto-match. */
-function liveBracketTexts(title: string): string[] {
-  return titleParts(title).filter((part) => /\blive\b/i.test(part))
+/** Whether a hit says "live" as a whole word: "(Live)", "— Live in Paris" and "03 - Live - …" all say it,
+ *  "Lives" does not. */
+function saysLive(title: string): boolean {
+  return /(^| )live( |$)/.test(flat(title))
 }
+
+/** Whether a hit's title says the very words the file says about itself: its flat title is a whole-word
+ *  run inside one of the file's own words. Nothing else counts. */
+function fileSaysTheSame(words: string[], title: string): boolean {
+  const hit = flat(title)
+  if (!hit) return false
+  return words.some((said) => ` ${said} `.includes(` ${hit} `))
+}
+
 
 /** The version parts of a title that name a *different* version than the file's, or one it never named:
  *  the one rule both versionPartsCut and dropOtherVersions use, so the two can never disagree. */
@@ -508,19 +490,17 @@ export function scoreTrack(input: ScoreInput): Decision {
     if (clashes.some((c) => c.pinned)) reading = { ...reading, version: undefined }
     warnings.push(`The audio matches "${clashedWith.title}", but the file's name says "${stated}": check which version this is`)
   }
-  // What the file says about itself before any source's spelling replaced it: the name it came with and
-  // its own title tag - never the reading's title, which is the AI's, not the file's.
-  const fileBrackets = new Set([input.context?.filename, input.tags.title].flatMap((t) => titleParts(t ?? "")).map((t) => t.toLowerCase()))
-  if (stated) fileBrackets.add(stated.trim().toLowerCase())
-  // Any "live" wording in a source's title the file doesn't say the same way may be a live recording:
-  // it is flagged for a look rather than being auto-matched on. One is enough to say so - unless the
-  // file says the very same part itself, in which case it is the song's words, not another recording.
-  // A hit the file names a clashing version with is left to the clash warning, and the source chosen
-  // for the spelling is always checked too: a text search naming a live take is never auto-matched on.
-  const liveChecked: Candidate[] = heardHits.filter((c) => !clashes.includes(c))
+  // The file's own words: the name it came with and its title tag - never the reading's title, which is
+  // the AI's, not the file's.
+  const ownWords = fileWords(input)
+  // A hit may be a live recording the file never named: the whole word "live" among its words, and the
+  // file not saying the very same words in its own name or title tag. One rule, no brackets or dashes to
+  // read. Pinned hits are never checked (Dee named that release), and a hit the file names a clashing
+  // version with is left to the clash warning.
+  const liveChecked: Candidate[] = heardHits.filter((c) => !c.pinned && !clashes.includes(c))
   const spellingRep = basis === "sources" ? best?.rep : undefined
-  if (spellingRep && !spellingRep.pinned && !liveChecked.includes(spellingRep) && !clashes.includes(spellingRep)) liveChecked.push(spellingRep)
-  const maybeLiveHits = liveChecked.filter((c) => liveBracketTexts(c.title).some((b) => !fileBrackets.has(b.toLowerCase())))
+  if (spellingRep && !spellingRep.pinned && !liveChecked.includes(spellingRep)) liveChecked.push(spellingRep)
+  const maybeLiveHits = liveChecked.filter((c) => saysLive(c.title) && !fileSaysTheSame(ownWords, c.title))
   if (maybeLiveHits.length) {
     maybeLive = true
     const flagged = maybeLiveHits[0]

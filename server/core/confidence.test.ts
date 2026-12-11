@@ -521,6 +521,108 @@ describe("scoreTrack", () => {
     expect(d.warnings.find((w) => w.includes("may be a live recording"))!.startsWith("A source's title")).toBe(true)
     expect(d.warnings.some((w) => w.startsWith("The audio matches"))).toBe(false)
   })
+
+  // ---- one rule, no parsing: the whole word "live" in a hit's words against the file's own words ----
+  it("sees the live words through an em dash with no spaces around it", () => {
+    const scored = (title: string) =>
+      scoreTrack(
+        input({
+          ai: ai({ artists: ["Tenor Saw"], title: "Song", confidence: 0.95 }),
+          context: { filename: "Song.mp3", folders: [], preferOwnRelease: false },
+          duration: 180,
+          candidates: [cand("acoustid", "Tenor Saw", title, { fingerprint: true, sourceScore: 0.97, duration: 181 })],
+        })
+      )
+    expect(scored("Song").status).toBe("matched")
+    const d = scored("Song—Live in Paris")
+    expect(d.status).toBe("review")
+    expect(d.warnings.join(" ")).toMatch(/may be a live recording/)
+  })
+
+  it("sees the live words whichever end of a hit's title they are at", () => {
+    const scored = (title: string) =>
+      scoreTrack(
+        input({
+          ai: ai({ artists: ["Tenor Saw"], title: "Song", confidence: 0.95 }),
+          context: { filename: "Song.mp3", folders: [], preferOwnRelease: false },
+          duration: 180,
+          candidates: [cand("acoustid", "Tenor Saw", title, { fingerprint: true, sourceScore: 0.97, duration: 181 })],
+        })
+      )
+    expect(scored("Song").status).toBe("matched")
+    const d = scored("Live in Paris — Song")
+    expect(d.status).toBe("review")
+    expect(d.warnings.join(" ")).toMatch(/may be a live recording/)
+  })
+
+  it("sees the live words inside an unclosed bracket", () => {
+    const scored = (title: string) =>
+      scoreTrack(
+        input({
+          ai: ai({ artists: ["Tenor Saw"], title: "Song", confidence: 0.95 }),
+          context: { filename: "Song.mp3", folders: [], preferOwnRelease: false },
+          duration: 180,
+          candidates: [cand("acoustid", "Tenor Saw", title, { fingerprint: true, sourceScore: 0.97, duration: 181 })],
+        })
+      )
+    expect(scored("Song").status).toBe("matched")
+    const d = scored("Song (Part 1 (Live)")
+    expect(d.status).toBe("review")
+    expect(d.warnings.join(" ")).toMatch(/may be a live recording/)
+  })
+
+  it("flags an act called Live whose live words the file never says the same way", () => {
+    const scored = (title: string) =>
+      scoreTrack(
+        input({
+          ai: ai({ artists: ["Live"], title: "Lightning Crashes", confidence: 0.95 }),
+          context: { filename: "03 - Live - Lightning Crashes.mp3", folders: [], preferOwnRelease: false },
+          duration: 180,
+          candidates: [cand("acoustid", "Live", title, { fingerprint: true, sourceScore: 0.97, duration: 181 })],
+        })
+      )
+    expect(scored("Lightning Crashes").status).toBe("matched")
+    const d = scored("Lightning Crashes (Live)")
+    expect(d.status).toBe("review")
+    expect(d.warnings.join(" ")).toMatch(/may be a live recording/)
+  })
+
+  it("takes a live place the file's own name says as saying the same", () => {
+    const d = scoreTrack(
+      input({
+        ai: ai({ artists: ["Tenor Saw"], title: "Song", confidence: 0.95 }),
+        context: { filename: "Song (Live in Paris).mp3", folders: [], preferOwnRelease: false },
+        duration: 180,
+        candidates: [cand("acoustid", "Tenor Saw", "Song (Live in Paris)", { fingerprint: true, sourceScore: 0.97, duration: 181 })],
+      })
+    )
+    expect(d.warnings.join(" ")).not.toMatch(/may be a live recording/)
+  })
+
+  it("takes a live place the file's title tag says as saying the same", () => {
+    const d = scoreTrack(
+      input({
+        ai: ai({ artists: ["Tenor Saw"], title: "Song", confidence: 0.95 }),
+        tags: { title: "Song - Live in Paris" },
+        context: { filename: "Song.mp3", folders: [], preferOwnRelease: false },
+        duration: 180,
+        candidates: [cand("acoustid", "Tenor Saw", "Song - Live in Paris", { fingerprint: true, sourceScore: 0.97, duration: 181 })],
+      })
+    )
+    expect(d.warnings.join(" ")).not.toMatch(/may be a live recording/)
+  })
+
+  it("never checks a release a person pinned", () => {
+    const d = scoreTrack(
+      input({
+        ai: ai({ artists: ["Tenor Saw"], title: "Song", confidence: 0.95 }),
+        context: { filename: "Song.mp3", folders: [], preferOwnRelease: false },
+        duration: 180,
+        candidates: [cand("discogs", "Tenor Saw", "Song (Live in Paris)", { pinned: true })],
+      })
+    )
+    expect(d.warnings.join(" ")).not.toMatch(/may be a live recording/)
+  })
 })
 
 describe("versionParts", () => {
