@@ -385,10 +385,35 @@ describe("scoreTrack", () => {
   })
 
   it.each([
+    { plainTitle: "Song", tag: "Song - Livewire", hit: "Song - Live" },
+    { plainTitle: "Violet", tag: "Ultraviolet (Live)", hit: "Violet (Live)" },
+    { plainTitle: "Violet", tag: "Violet - Live Through This", hit: "Violet - Live" },
+    { plainTitle: "Violet", tag: "𝟛Violet (Live)", hit: "Violet (Live)" },
+    { plainTitle: "Song", tag: "Side A: Song – LIVE\tin Paris (1994)", hit: "Song - Live in Paris" },
+  ])("reviews $hit when the title tag is $tag", ({ plainTitle, tag, hit }) => {
+    const scored = (title: string) =>
+      scoreTrack(
+        input({
+          ai: ai({ artists: ["Tenor Saw"], title: plainTitle, confidence: 0.95 }),
+          tags: { title: tag },
+          context: { filename: `${plainTitle}.mp3`, folders: [], preferOwnRelease: false },
+          duration: 180,
+          candidates: [cand("acoustid", "Tenor Saw", title, { fingerprint: true, sourceScore: 1, duration: 181 })],
+        })
+      )
+    expect(scored(plainTitle).status).toBe("matched")
+    const d = scored(hit)
+    expect(d.confidence).toBeGreaterThanOrEqual(thresholds.autoThreshold)
+    expect(d.status).toBe("review")
+    expect(d.warnings.join(" ")).toMatch(/may be a live recording/)
+  })
+
+  it.each([
     { artist: "Live", title: "Lightning Crashes (Live)", filename: "03 - Live - Lightning Crashes (Live).mp3", tags: {} },
     { artist: "Tenor Saw", title: "Song (Live in Paris)", filename: "Song.mp3", tags: { title: "Song (Live in Paris)" } },
     { artist: "Hole", title: "Violet - Live", filename: "03_VIOLET  —  LIVE.mp3", tags: {} },
-    { artist: "Tenor Saw", title: "Song - Live in Paris", filename: "Song.mp3", tags: { title: "Side A: Song – LIVE\tin Paris (1994)" } },
+    { artist: "Tenor Saw", title: "Song - Live in Paris", filename: "Song.mp3", tags: { title: "Side A: Song – LIVE\tin Paris" } },
+    { artist: "Hole", title: "Violet (Live)", filename: "03.Violet (Live).mp3", tags: {} },
   ])("accepts the live title $title from the filename or title tag", ({ artist, title, filename, tags }) => {
     const d = scoreTrack(
       input({

@@ -105,13 +105,16 @@ function saysLive(title: string): boolean {
   return /(^| )live( |$)/.test(flat(title))
 }
 
-/** Accept the hit anywhere in the title tag or as a delimited suffix of the filename stem. */
+/** Accept an exact title or a delimited suffix in the title tag or filename stem. */
 function fileSaysTheSame(input: ScoreInput, title: string): boolean {
   const hit = same(title)
   if (!hit) return false
-  if (same(input.tags.title ?? "").includes(hit)) return true
-  const stem = same((input.context?.filename ?? "").replace(/\.[^./\\]+$/, ""))
-  return stem === hit || [" ", "-", "_"].some((separator) => stem.endsWith(separator + hit))
+  const matches = (text: string) => {
+    const normalized = same(text)
+    return normalized === hit || (normalized.endsWith(hit) && /[^\p{L}\p{N}]$/u.test(normalized.slice(0, -hit.length)))
+  }
+  const stem = (input.context?.filename ?? "").replace(/\.[^./\\]+$/, "")
+  return matches(input.tags.title ?? "") || matches(stem)
 }
 
 
