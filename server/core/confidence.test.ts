@@ -347,16 +347,59 @@ describe("scoreTrack", () => {
   it("flags a hit after a dash that names another version as a clash, not a maybe-live", () => {
     // versionParts reads "Live in Paris" after a dash as a version part, so versionMatch sees this as
     // a clash with the file's own "(Calibre Remix)" - the audio warning, not the live one.
-    const d = scoreTrack(
+    const scored = (title: string) => scoreTrack(
       input({
         ai: ai({ artists: ["Tenor Saw"], title: "Song", version: "Calibre Remix", confidence: 0.95 }),
         context: { filename: "Song (Calibre Remix).mp3", folders: [], preferOwnRelease: false },
         duration: 180,
-        candidates: [cand("acoustid", "Tenor Saw", "Song - Live in Paris", { fingerprint: true, sourceScore: 0.97, duration: 181 })],
+        candidates: [cand("acoustid", "Tenor Saw", title, { fingerprint: true, sourceScore: 0.97, duration: 181 })],
       })
     )
+    expect(scored("Song").status).toBe("matched")
+    const d = scored("Song - Live in Paris")
     expect(d.status).toBe("review")
     expect(d.warnings.find((w) => w.startsWith('The audio matches "Song - Live in Paris"'))).toBeDefined()
+    expect(d.warnings.join(" ")).not.toMatch(/may be a live recording/)
+  })
+
+  it.each([
+    { artist: "Live", title: "Lightning Crashes", filename: "Lightning Crashes - Live.mp3" },
+    { artist: "Hole", title: "Violet", filename: "Violet - Live Through This.mp3" },
+    { artist: "Live", title: "Lightning Crashes", filename: "Lightning Crashes (Live) - Bonus.mp3" },
+    { artist: "Hole", title: "Violet", filename: "Ultraviolet (Live).mp3" },
+  ])("reviews a live hit that $filename does not identify as its title", ({ artist, title, filename }) => {
+    const scored = (hitTitle: string) =>
+      scoreTrack(
+        input({
+          ai: ai({ artists: [artist], title, confidence: 0.95 }),
+          context: { filename, folders: [], preferOwnRelease: false },
+          duration: 180,
+          candidates: [cand("acoustid", artist, hitTitle, { fingerprint: true, sourceScore: 1, duration: 181 })],
+        })
+      )
+    expect(scored(title).status).toBe("matched")
+    const d = scored(`${title} (Live)`)
+    expect(d.confidence).toBeGreaterThanOrEqual(thresholds.autoThreshold)
+    expect(d.status).toBe("review")
+    expect(d.warnings.join(" ")).toMatch(/may be a live recording/)
+  })
+
+  it.each([
+    { artist: "Live", title: "Lightning Crashes (Live)", filename: "03 - Live - Lightning Crashes (Live).mp3", tags: {} },
+    { artist: "Tenor Saw", title: "Song (Live in Paris)", filename: "Song.mp3", tags: { title: "Song (Live in Paris)" } },
+    { artist: "Hole", title: "Violet - Live", filename: "03_VIOLET  —  LIVE.mp3", tags: {} },
+    { artist: "Tenor Saw", title: "Song - Live in Paris", filename: "Song.mp3", tags: { title: "Side A: Song – LIVE\tin Paris (1994)" } },
+  ])("accepts the live title $title from the filename or title tag", ({ artist, title, filename, tags }) => {
+    const d = scoreTrack(
+      input({
+        ai: ai({ artists: [artist], title, confidence: 0.95 }),
+        context: { filename, folders: [], preferOwnRelease: false },
+        tags,
+        candidates: [cand("acoustid", artist, title, { fingerprint: true, sourceScore: 0.97 })],
+      })
+    )
+    expect(d.basis).toBe("sources")
+    expect(d.warnings.join(" ")).not.toMatch(/may be a live recording/)
   })
 
   it("flags text sources alone naming a live recording the file never named", () => {

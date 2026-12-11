@@ -94,10 +94,9 @@ function flat(text: string): string {
   return text.replace(/[^\p{L}\p{N}]+/gu, " ").trim().toLowerCase()
 }
 
-/** The file's own words, and only those: the name it came with, extension off, and its title tag. What a
- *  source says, and what the AI read into the name, are not the file's words. */
-function fileWords(input: ScoreInput): string[] {
-  return [(input.context?.filename ?? "").replace(/\.[a-z0-9]{1,5}$/i, ""), input.tags.title ?? ""].map(flat).filter(Boolean)
+/** Preserve title punctuation when comparing the file's spelling with a source's. */
+function same(text: string): string {
+  return text.toLowerCase().replace(/[–—]/g, "-").replace(/\s+/g, " ").trim()
 }
 
 /** Whether a hit says "live" as a whole word: "(Live)", "— Live in Paris" and "03 - Live - …" all say it,
@@ -106,12 +105,13 @@ function saysLive(title: string): boolean {
   return /(^| )live( |$)/.test(flat(title))
 }
 
-/** Whether a hit's title says the very words the file says about itself: its flat title is a whole-word
- *  run inside one of the file's own words. Nothing else counts. */
-function fileSaysTheSame(words: string[], title: string): boolean {
-  const hit = flat(title)
+/** Accept the hit anywhere in the title tag or as a delimited suffix of the filename stem. */
+function fileSaysTheSame(input: ScoreInput, title: string): boolean {
+  const hit = same(title)
   if (!hit) return false
-  return words.some((said) => ` ${said} `.includes(` ${hit} `))
+  if (same(input.tags.title ?? "").includes(hit)) return true
+  const stem = same((input.context?.filename ?? "").replace(/\.[^./\\]+$/, ""))
+  return stem === hit || [" ", "-", "_"].some((separator) => stem.endsWith(separator + hit))
 }
 
 
@@ -490,17 +490,11 @@ export function scoreTrack(input: ScoreInput): Decision {
     if (clashes.some((c) => c.pinned)) reading = { ...reading, version: undefined }
     warnings.push(`The audio matches "${clashedWith.title}", but the file's name says "${stated}": check which version this is`)
   }
-  // The file's own words: the name it came with and its title tag - never the reading's title, which is
-  // the AI's, not the file's.
-  const ownWords = fileWords(input)
-  // A hit may be a live recording the file never named: the whole word "live" among its words, and the
-  // file not saying the very same words in its own name or title tag. One rule, no brackets or dashes to
-  // read. Pinned hits are never checked (Dee named that release), and a hit the file names a clashing
-  // version with is left to the clash warning.
+  // Clashing fingerprints already have a version warning. A text hit can also supply the spelling.
   const liveChecked: Candidate[] = heardHits.filter((c) => !c.pinned && !clashes.includes(c))
   const spellingRep = basis === "sources" ? best?.rep : undefined
-  if (spellingRep && !spellingRep.pinned && !liveChecked.includes(spellingRep)) liveChecked.push(spellingRep)
-  const maybeLiveHits = liveChecked.filter((c) => saysLive(c.title) && !fileSaysTheSame(ownWords, c.title))
+  if (spellingRep && !spellingRep.pinned && !spellingRep.fingerprint) liveChecked.push(spellingRep)
+  const maybeLiveHits = liveChecked.filter((c) => saysLive(c.title) && !fileSaysTheSame(input, c.title))
   if (maybeLiveHits.length) {
     maybeLive = true
     const flagged = maybeLiveHits[0]
