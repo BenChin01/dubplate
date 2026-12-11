@@ -17,7 +17,7 @@ import type {
   VersionCheck,
 } from "../../shared/types"
 import { checkFields, isPlaceholder, needsALook, versionBacked, withoutUnbackedVersions } from "../../shared/fields"
-import { artistSimilarity, collapseSpaces, namesNobody, normArtist, normTitle, similarity, splitArtists, titleSimilarity, versionMatch, versionParts } from "./normalize"
+import { artistSimilarity, collapseSpaces, namesNobody, normArtist, normTitle, sameKindAs, similarity, splitArtists, titleSimilarity, versionMatch, versionParts } from "./normalize"
 import { KIND_LABEL, pickRelease, releasesOf } from "./releases"
 import { withoutDiscFolders } from "./discs"
 
@@ -709,8 +709,9 @@ function mergeFromSources(reading: TrackReading, rep: Candidate, cluster: Candid
   // Only a release a person pinned may rename the version this file says it is: hearing audio
   // that names another version doesn't make that version this file's. Nor may audio where the
   // file's own version names nobody ("Missing (Remix)"): there the source's remixer is the only
-  // name of a version there is, so it stays in the title.
-  if (!rep.pinned && !(rep.fingerprint && namesNobody(named))) title = dropOtherVersions(title, named)
+  // name of a version there is, so it stays in the title - and only when the source's version is
+  // the same kind ("Remix" keeps "Calibre Remix", never "Live at Wembley").
+  if (!rep.pinned && !(rep.fingerprint && namesNobody(named) && sameKindAs(named, rep.title))) title = dropOtherVersions(title, named)
   // Pull "feat." out of the source title into featuring.
   const featuring = [...(reading.featuring ?? [])]
   const feat = title.match(/\s*[([]\s*(?:feat\.?|ft\.?|featuring)\s+([^)\]]+)[)\]]/i)

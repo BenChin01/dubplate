@@ -96,6 +96,14 @@ const ACPELLA = /\ba[\s_‐-―-]*capp?ella\b/gi
 const DOTTED_INITIAL = /\b(?:\p{L}\.){1,}/gu
 /** Words that only say a recording was re-issued, not which version of it this is. */
 const REISSUE_WORDS = new Set(["remaster", "remastered"])
+/** Words that lead into a verb rather than naming a version: when one of these sits right before
+ *  "live", "live" is the song's own words - "(Where We Live)", "(I Live)" - and not a version.
+ *  Compared after "'" and "’" go, so "can't" is "cant" and "you'll" is "youll". */
+const SONG_WORDS_LIVE = new Set([
+  "i", "we", "you", "they", "he", "she", "it", "to", "will", "would", "can", "could", "must",
+  "should", "shall", "may", "might", "let", "gotta", "wanna", "gonna", "ill", "well", "youll",
+  "theyll", "never", "still", "just", "really", "always", "cant", "wont", "dont", "lets",
+])
 /** A part that says a recording was re-issued, however it is written. */
 const REMASTER = /\bremaster(?:ed)?\b/i
 /** A four digit year, as a re-issue wears one. */
@@ -122,10 +130,58 @@ function versionWords(text: string): string[] {
 }
 
 /** Whether a version names nobody: no words of its own once the generic ones go ("Remix", "Mix",
- *  or nothing at all). Such a version says which kind of recording this is and no more, so it is
- *  no clash with a source that does name one - the source's name is all there is to go on. */
+ *  or nothing at all). "Original" is not one of them: it names *the* original, which is a version
+ *  of its own, and so a clash with "Radio Edit". Such a version says which kind of recording this
+ *  is and no more, so it is no clash with a source that names one of the same kind - the source's
+ *  name is all there is to go on. */
 export function namesNobody(version: string | undefined | null): boolean {
-  return versionWords(version ?? "").length === 0
+  const text = version ?? ""
+  if (ORIGINAL.test(text)) return false
+  return versionWords(text).length === 0
+}
+
+/** "A Cappella" however ACPELLA spells it, matched without the state of a global regex. */
+const ACPELLA_TEST = new RegExp(ACPELLA.source, "i")
+
+/** Each kind of version a text may name, matched however it is written. "version" names no kind. */
+const KIND_MATCHES: [string, RegExp][] = [
+  ["reedit", /\bre[\s_-]?edit(?:ed)?\b/i],
+  ["edit", /(?<!\bre[\s_-]?)\bedit(?:ed)?\b/i],
+  ["remix", /\b(?:remix(?:es|ed)?|mix(?:es|ed)?|rmx)\b/i],
+  ["dub", /\bdub(?:plate|s)?\b/i],
+  ["vip", /\bvip\b/i],
+  ["refix", /\brefix\b/i],
+  ["bootleg", /\bbootleg\b/i],
+  ["instrumental", /\binstrumental\b/i],
+  ["live", /\blive\b/i],
+  ["extended", /\bextended\b/i],
+  ["acoustic", /\bacoustic\b/i],
+  ["acapella", ACPELLA_TEST],
+]
+
+/** The kinds of version a text names: remix (also mix, mixed, remixes, remixed, rmx), edit
+ *  (edited), reedit (re-edit, re edit, reedit), dub (dubs, dubplate), vip, refix, bootleg,
+ *  instrumental, live, extended, acoustic, acapella (every spelling ACPELLA matches).
+ *  "version" names no kind. */
+export function versionKinds(text: string | undefined | null): Set<string> {
+  const kinds = new Set<string>()
+  const t = text ?? ""
+  for (const [kind, re] of KIND_MATCHES) if (re.test(t)) kinds.add(kind)
+  return kinds
+}
+
+/** Whether every version part of title names at least every kind named does, and named names at
+ *  least one kind: "Remix" and "Calibre Remix" agree; "Remix" and "Live at Wembley" do not. */
+export function sameKindAs(named: string | undefined | null, title: string | undefined | null): boolean {
+  const have = versionKinds(named)
+  if (!have.size) return false
+  const parts = versionParts(title)
+  if (!parts.length) return false
+  return parts.every((p) => {
+    const theirs = versionKinds(p.text)
+    for (const k of have) if (!theirs.has(k)) return false
+    return true
+  })
 }
 
 export interface TitleVersionPart {
@@ -147,8 +203,8 @@ function titleTextFollows(s: string, from: number): boolean {
  * and a source's trailing " - <text>". start/end cover the whole part, brackets and
  * " - " and all, so a caller can cut the part back out of the title. A bracket at the very
  * start of a title is the title's own, unless only other bracketed parts follow it, and then
- * the whole title is a version part; a bracket whose only version word is "live" and which does
- * not lead with it is the song's own words ("(Where We Live)"), not a version part; a bracket at
+ * the whole title is a version part; a bracket whose only version word is "live" and which says it
+ * in the song's own words ("(Where We Live)", "(I Live)") is not a version part; a bracket at
  * the very end that says nothing about the version - a re-issue, or a featuring credit - never
  * hides the part in front of it. Brackets at the very end that do name a version of their own
  * cannot hide a dashed version in front of them either - where the dash alone named nothing, both
@@ -163,11 +219,12 @@ export function versionParts(title: string | undefined | null): TitleVersionPart
     if (m.index === 0 && titleTextFollows(s, m.index + m[0].length)) continue
     // A part that only says the recording was re-issued names no version: "(2017 Remastered
     // Version)" is not a version part, it says where the recording came from.
-    if (REMASTER.test(m[1]) && versionWords(m[1]).length === 0) continue
-    // A part whose only version word is "live" and which does not lead with it is the song's own
-    // words, not a version: "(Where We Live)" is no version, while "(Live)" and "(Live at
-    // Wembley)" are.
-    if (liveOnly(m[1]) && !/^\s*live/i.test(m[1])) continue
+    if (reissueOnly(m[1])) continue
+    // A part whose only version word is "live" and whose word before it is one that leads into a
+    // verb is the song's own words, not a version: "(Where We Live)", "(The Way We Live)" and "(I
+    // Live)" are no version, while "(Live)", "(Live at Wembley)", "(Recorded Live)", "(1994 Live)",
+    // "(BBC Live)" and "(Wembley Live)" are.
+    if (liveOnly(m[1]) && songWordsLive(m[1])) continue
     if (isVersionPart(m[1])) out.push({ text: m[1], start: m.index, end: m.index + m[0].length })
   }
   // Only trailing characters are cut, so the offsets still point into the title as given.
@@ -230,15 +287,44 @@ function isVersionPart(text: string): boolean {
 
 /** Whether a part only says the recording was re-issued - "(2017 Remastered Version)" or
  *  " - 2011 Remastered Version": that says a recording was re-issued, not which version of it
- *  this is, so it names no version. */
+ *  this is, so it names no version. A part that says what kind of recording it is besides names
+ *  one after all: "Original Mix, 2011 Remastered Version" is this recording, not a re-issue with
+ *  nothing of its own in it. */
 function reissueOnly(text: string): boolean {
-  return REMASTER.test(text) && versionWords(text).length === 0
+  if (!REMASTER.test(text)) return false
+  if (versionWords(text).length) return false
+  if (ORIGINAL.test(text)) return false
+  // Nothing but the generic "version" says which kind of recording this is.
+  VERSION_WORDS_ALL.lastIndex = 0
+  for (let m = VERSION_WORDS_ALL.exec(text); m; m = VERSION_WORDS_ALL.exec(text)) {
+    if (m[0].toLowerCase() !== "version") return false
+  }
+  return true
 }
 
 /** Whether a part says this recording is *the* original: it says "original" and has no words of
  *  its own once the generic ones go - "(Original Sin Remix)" says more than that. */
 function originalOnly(text: string): boolean {
   return ORIGINAL.test(text) && versionWords(text).length === 0
+}
+
+/** Whether a part whose only version word is "live" is the song's own words: the word right before "live" is
+ *  one that leads into a verb ("we", "I", "to", "will", ...) - "(Where We Live)" is the song's words, while
+ *  "(Recorded Live)", "(BBC Live)" and "(1994 Live)" are live versions. A part ending in "version" is always a
+ *  version. */
+function songWordsLive(text: string): boolean {
+  // A part that ends in "version" says which version this is, whatever sits before "live".
+  if (/version$/i.test(text.trim())) return false
+  const words = text
+    .replace(/['’]/g, "")
+    .trim()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean)
+    .map((w) => w.toLowerCase())
+  // Nothing before "live" - "(Live)", "(Live at Wembley)" - is no song words.
+  const at = words.lastIndexOf("live")
+  if (at <= 0) return false
+  return SONG_WORDS_LIVE.has(words[at - 1])
 }
 
 /** Whether a part says only that the recording was live: "live" is the only version word in it,

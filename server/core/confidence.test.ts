@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { AiParse, Candidate } from "../../shared/types"
 import { scoreTrack, type ScoreInput } from "./confidence"
+import { sameKindAs, versionKinds, versionParts } from "./normalize"
 import { parseFilename } from "./filename-parser"
 
 const thresholds = { autoThreshold: 90, reviewThreshold: 60, parseOnlyMax: 75 }
@@ -156,5 +157,84 @@ describe("scoreTrack", () => {
       })
     )
     expect(d.clusters).toHaveLength(0)
+  })
+
+  it("takes a fingerprint's version credit only when it is the same kind", () => {
+    const d = scoreTrack(
+      input({
+        ai: ai({ artists: ["Tenor Saw"], title: "Missing", version: "Remix" }),
+        context: { filename: "Missing (Remix).mp3", folders: [], preferOwnRelease: false },
+        candidates: [cand("acoustid", "Tenor Saw", "Missing (Live at Wembley)", { fingerprint: true, sourceScore: 0.97 })],
+      })
+    )
+    expect(d.title).not.toMatch(/Live at Wembley/i)
+  })
+
+  it("drops a source's other version when the file names the original", () => {
+    const d = scoreTrack(
+      input({
+        ai: ai({ artists: ["Tenor Saw"], title: "Track", version: "Original Mix" }),
+        context: { filename: "Track (Original Mix).mp3", folders: [], preferOwnRelease: false },
+        candidates: [cand("acoustid", "Tenor Saw", "Track (Radio Edit)", { fingerprint: true, sourceScore: 0.97 })],
+      })
+    )
+    expect(d.title).not.toMatch(/Radio Edit/)
+  })
+
+  it("keeps a fingerprint's version credit of the same kind", () => {
+    const d = scoreTrack(
+      input({
+        ai: ai({ artists: ["Tenor Saw"], title: "Missing", version: "Remix" }),
+        context: { filename: "Missing (Remix).mp3", folders: [], preferOwnRelease: false },
+        candidates: [cand("acoustid", "Tenor Saw", "Missing (Calibre Remix)", { fingerprint: true, sourceScore: 0.97 })],
+      })
+    )
+    expect(d.title).toMatch(/Calibre Remix/)
+  })
+})
+
+describe("versionParts", () => {
+  it("finds a live version however the part names it", () => {
+    expect(versionParts("Song (Recorded Live)").map((p) => p.text)).toEqual(["Recorded Live"])
+    expect(versionParts("Song (1994 Live)").map((p) => p.text)).toEqual(["1994 Live"])
+    expect(versionParts("Song (BBC Live)").map((p) => p.text)).toEqual(["BBC Live"])
+    expect(versionParts("Song (Wembley Live)").map((p) => p.text)).toEqual(["Wembley Live"])
+    expect(versionParts("Song (Recorded Live Version)").map((p) => p.text)).toEqual(["Recorded Live Version"])
+  })
+
+  it("leaves live the song is talking about alone", () => {
+    expect(versionParts("Song (Where We Live)")).toEqual([])
+    expect(versionParts("Song (The Way We Live)")).toEqual([])
+    expect(versionParts("Song (I Live)")).toEqual([])
+  })
+
+  it("reads a re-issue that also names the recording it is", () => {
+    // "original" and "mix" are generic words and "2011 remastered" is a re-issue, so the words on
+    // their own say nothing - but the part still says which recording this is.
+    expect(versionParts("Missing - Original Mix, 2011 Remastered Version").map((p) => p.text)).toEqual(["Original Mix, 2011 Remastered Version"])
+    expect(versionParts("Missing (Original Mix, 2011 Remastered Version)").map((p) => p.text)).toEqual(["Original Mix, 2011 Remastered Version"])
+    // A part that only says it was re-issued names no version.
+    expect(versionParts("Missing (2017 Remastered Version)")).toEqual([])
+    expect(versionParts("Missing - 2011 Remastered Version")).toEqual([])
+    expect(versionParts("Missing (2024 Remaster)")).toEqual([])
+  })
+})
+
+describe("versionKinds and sameKindAs", () => {
+  it("names the kinds of version a text says", () => {
+    expect([...versionKinds("Remix")]).toEqual(["remix"])
+    expect([...versionKinds("Calibre Remix")]).toEqual(["remix"])
+    expect([...versionKinds("Original Mix")]).toEqual(["remix"])
+    expect([...versionKinds("Original Version")]).toEqual([])
+    expect([...versionKinds("Live at Wembley")]).toEqual(["live"])
+    expect([...versionKinds("Calibre Re-Edit Dubplate VIP")].sort()).toEqual(["dub", "reedit", "vip"])
+  })
+
+  it("agrees only on the same kind of version", () => {
+    expect(sameKindAs("Remix", "Missing (Calibre Remix)")).toBe(true)
+    expect(sameKindAs("Remix", "Missing (Original Mix)")).toBe(true)
+    expect(sameKindAs("Remix", "Missing (Live at Wembley)")).toBe(false)
+    expect(sameKindAs("Remix", "Missing")).toBe(false)
+    expect(sameKindAs("Version", "Missing (Calibre Remix)")).toBe(false)
   })
 })
