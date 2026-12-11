@@ -67,17 +67,19 @@ export function bareTitle(s: string | undefined | null): string {
 const BRACKET_PART = /[([]((?:[^()[\]]|[([][^()[\]]{0,80}[)\]])*)[)\]]/g
 /** A source's trailing " - <text>" version: "Hold It Down - Kaidi Tatham Remix". */
 const TRAILING_DASH = /\s+-\s+([^()[\]]{0,80})$/
-/** A bracket at the very end of a title: "(2024 Remaster)". */
-const REISSUE_TAIL = /\s*[([][^()[\]]*[)\]]\s*$/
-/** A part that says what kind of recording it is: a remix, a VIP, a dub, a cappella…
- *  ("Dubplate" is its "dub"; a cappella counts however it is written). */
-const VERSION_PART = /\b(?:remix(?:es|ed)?|mix(?:ed)?|rmx|version|edit(?:ed)?|dub(?:plate|s)?|vip|refix|bootleg|re-?edit|instrumental|live|extended|a[\s_‐-―-]*cappella)\b/i
+/** A bracket at the very end of a title: "(2024 Remaster)" or "(feat. Ursula Rucker)". */
+const SILENT_TAIL = /\s*[([][^()[\]]*[)\]]\s*$/
+/** A part that says what kind of recording it is: a remix, a VIP, a dub, an original, an
+ *  acoustic, a cappella… ("Dubplate" is its "dub"; a cappella counts however it is written). */
+const VERSION_PART = /\b(?:remix(?:es|ed)?|mix(?:ed)?|rmx|version|edit(?:ed)?|dub(?:plate|s)?|vip|refix|bootleg|re-?edit|instrumental|live|extended|original|acoustic|a[\s_‐-―-]*cappella)\b/i
 /** A part that says this is the original recording. */
 const ORIGINAL = /\boriginal\b/i
 /** A part that's only a featuring credit, however it's written: "(feat. Ursula Rucker)". */
 const FEAT_CREDIT = /^\s*(?:feat\.?|ft\.?|featuring|w\/)\b/i
-/** Words every version shares: they never tell one version from another. */
-const GENERIC_WORDS = new Set(["remix", "remixed", "mix", "mixed", "rmx", "version", "edit", "edited", "original", "the", "a", "and", "by", "vs"])
+/** Words every version shares: they never tell one version from another. A letter, an edit and an
+ *  edited are words of their own now, so they do tell versions apart: "Mix A" is not "Mix B",
+ *  and "Club Edit" is not "Club Mix". */
+const GENERIC_WORDS = new Set(["remix", "remixed", "mix", "mixed", "rmx", "version", "original", "the", "and", "by", "vs"])
 /** "A cappella" is one word however it is written: "A Cappella", "a-cappella", "acappella". */
 const ACPELLA = /\ba[\s_‐-―-]*cappella\b/gi
 /** Words that only say a recording was re-issued, not which version of it this is. */
@@ -111,32 +113,50 @@ export interface TitleVersionPart {
   end: number
 }
 
+/** Whether a letter or a digit is left once the bracketed parts in what follows are taken out:
+ *  real title text after a bracket at the very start, which then makes that bracket the title's own. */
+function titleTextFollows(s: string, from: number): boolean {
+  return /[\p{L}\p{N}]/u.test(s.slice(from).replace(BRACKET_PART, " "))
+}
+
 /**
  * Every version part a title names: the bracketed ones (one level of nesting included)
  * and a source's trailing " - <text>". start/end cover the whole part, brackets and
- * " - " and all, so a caller can cut the part back out of the title. A bracket at the
- * very end that only says a recording was re-issued never hides the part in front of it.
+ * " - " and all, so a caller can cut the part back out of the title. A bracket at the very
+ * start of a title is the title's own, unless only other bracketed parts follow it, and then
+ * the whole title is a version part; a bracket at the very end that says nothing about the
+ * version - a re-issue, or a featuring credit - never hides the part in front of it.
  */
 export function versionParts(title: string | undefined | null): TitleVersionPart[] {
   const s = title ?? ""
   const out: TitleVersionPart[] = []
   for (const m of s.matchAll(BRACKET_PART)) {
+    // A bracket at the very start of a title is part of the title itself, not a version part -
+    // unless nothing but other bracketed parts follows it: "(Kaidi Tatham Remix)" is one.
+    if (m.index === 0 && titleTextFollows(s, m.index + m[0].length)) continue
     if (isVersionPart(m[1])) out.push({ text: m[1], start: m.index, end: m.index + m[0].length })
   }
   // Only trailing characters are cut, so the offsets still point into the title as given.
-  const dash = TRAILING_DASH.exec(cutReissueTail(s))
+  const dash = TRAILING_DASH.exec(cutSilentTail(s))
   if (dash && isVersionPart(dash[1])) out.push({ text: dash[1], start: dash.index, end: dash.index + dash[0].length })
   return out
 }
 
-/** Cut trailing brackets that only say a recording was re-issued, so the version part in
- *  front of them can still be read: "Hold It Down - Kaidi Tatham Remix (2024 Remaster)". */
-function cutReissueTail(s: string): string {
+/** Cut trailing brackets that say nothing about which version of a recording this is: a re-issue
+ *  ("(2024 Remaster)") or a featuring credit ("(feat. Ursula Rucker)"). Both are cut, so the
+ *  version part in front of them can still be read: "Track - Osunlade Remix (feat. Ursula
+ *  Rucker)" still names "Osunlade Remix". */
+function cutSilentTail(s: string): string {
   let end = s.length
   for (;;) {
-    const m = REISSUE_TAIL.exec(s.slice(0, end))
+    const m = SILENT_TAIL.exec(s.slice(0, end))
     if (!m) return s.slice(0, end)
     const text = m[0].replace(/^\s*[([]/, "").replace(/\s*[)\]]$/, "")
+    // A featuring credit says nothing about the version, however many names it has.
+    if (FEAT_CREDIT.test(text)) {
+      end -= m[0].length
+      continue
+    }
     // A part with words of its own names a version, and is left where it is.
     if (versionWords(text).length) return s.slice(0, end)
     end -= m[0].length

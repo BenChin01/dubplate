@@ -361,7 +361,9 @@ export function scoreTrack(input: ScoreInput): Decision {
   const clashedWith = heardHits.find((c) => versionMatch(baseReading.version, c.title) === "other")
   if (clashedWith) {
     versionClashWithAudio = true
-    reading = { ...reading, version: undefined }
+    // The version the file names is the one that stays: audio naming another version is a clash to
+    // look at, not a reason to rewrite the file's version. Only a release a person pinned replaces it.
+    if (clashedWith.pinned) reading = { ...reading, version: undefined }
     warnings.push(`The audio matches "${clashedWith.title}", but the file's name says "${baseReading.version}": check which version this is`)
   }
   if (!reading.artists.length) warnings.push("No artist identified")
@@ -635,8 +637,9 @@ function mergeFromSources(reading: TrackReading, rep: Candidate, cluster: Candid
   let title = rep.title
   // A source's title naming *another* version would give this file two remixes at once: the
   // parts naming the other one come out, the rest of the title and the file's own version stay.
-  // The audio, or a release a person named, beats what the file's name says.
-  if (!rep.fingerprint && !rep.pinned) title = dropOtherVersions(title, reading.version)
+  // Only a release a person pinned may rename the version this file says it is: hearing audio
+  // that names another version doesn't make that version this file's.
+  if (!rep.pinned) title = dropOtherVersions(title, reading.version)
   // Pull "feat." out of the source title into featuring.
   const featuring = [...(reading.featuring ?? [])]
   const feat = title.match(/\s*[([]\s*(?:feat\.?|ft\.?|featuring)\s+([^)\]]+)[)\]]/i)

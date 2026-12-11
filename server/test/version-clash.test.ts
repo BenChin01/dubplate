@@ -73,8 +73,9 @@ describe("versionMatch", () => {
     expect(versionMatch("A Remix", "Hold It Down (A Remix)")).toBe("same")
     expect(versionMatch("B2 Mix", "Hold It Down (B2 Mix)")).toBe("same")
     expect(versionMatch("B2 Mix", "Hold It Down (B2 Dubplate)")).toBe("other")
-    // Item 7 wins over item 2 here: "a" and "remix" are both generic, so this is a "named".
-    expect(versionMatch("A Remix", "Hold It Down (Special A Remix)")).toBe("named")
+    // Changed with rule 1: "a" is a word of its own now, so the file names "a" where the source
+    // names "special a" - a clash, not a "named".
+    expect(versionMatch("A Remix", "Hold It Down (Special A Remix)")).toBe("other")
   })
 
   // 8. A cappella is one word, however it is written.
@@ -123,7 +124,9 @@ describe("versionMatch", () => {
     expect(versionMatch("Kaidi Tatham", "Hold It Down (Kaidi Tatham Remix (2024 Remaster))")).toBe("same")
     expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down (Kaidi Tatham Remix (Kaidi Tatham Remix))")).toBe("other")
     expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down (Remix (Radio Edit))")).toBe("other")
-    expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down (Remix (Edit))")).toBe("none")
+    // Changed with rule 1: "edit" is a word of its own now, so the part names a version the file
+    // never names - a clash, not a "none".
+    expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down (Remix (Edit))")).toBe("other")
   })
 
   // 2. "Original" counts only where the file's version has no other words.
@@ -166,13 +169,15 @@ describe("versionMatch", () => {
     expect(versionMatch("Remix by Todd Terry", "Hold It Down (Kaidi Tatham Remix)")).toBe("other")
   })
 
-  // 3. "Remixed", "mixed" and "edited" are generic words like "remix": they never tell one
-  // version from another, however they are written - and they still make a part a version part.
-  it("takes 'remixed', 'mixed' and 'edited' as words that never tell one version from another", () => {
+  // 3. "Remixed" and "mixed" are generic words like "remix": they never tell one version from
+  // another, however they are written - and they still make a part a version part. "Edit" and
+  // "edited" are words of their own now (rule 1), so they tell versions apart too.
+  it("takes 'remixed' and 'mixed' as generic, and 'edit'/'edited' as words of their own", () => {
     expect(versionMatch("Remixed by Osunlade", "Hold It Down (Osunlade Remix)")).toBe("same")
     expect(versionMatch("Osunlade Remix", "Hold It Down (Remixed by Osunlade)")).toBe("same")
     expect(versionMatch("Osunlade Mix", "Hold It Down (Mixed by Osunlade)")).toBe("same")
-    expect(versionMatch("Osunlade Edit", "Hold It Down (Edited by Osunlade)")).toBe("same")
+    // Changed with rule 1: "edit" is not "edited", and neither of them is a "mix".
+    expect(versionMatch("Osunlade Edit", "Hold It Down (Edited by Osunlade)")).toBe("other")
     expect(versionMatch("Remixed by Osunlade", "Hold It Down (Kaidi Tatham Remix)")).toBe("other")
   })
 
@@ -187,12 +192,31 @@ describe("versionMatch", () => {
   // 6. Parts that together say only "a remix" name nobody - not a clash.
   it("says nothing when the candidate's parts together have no words", () => {
     expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down (Remix)")).toBe("none")
-    expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down (Remix) (Edit)")).toBe("none")
+    // Changed with rule 1: "(Edit)" names a version now, so it is a clash, not a "none".
+    expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down (Remix) (Edit)")).toBe("other")
     expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down (Mix)")).toBe("none")
     // A file whose version is only generic words keeps its answer: a source naming a remixer
     // is "named", and one naming nobody is "same".
     expect(versionMatch("Remix", "Hold It Down (Kaidi Tatham Remix)")).toBe("named")
     expect(versionMatch("Remix", "Hold It Down (Remix)")).toBe("same")
+  })
+
+  // 10. A letter is a word of its own now, and so are an edit and an edited.
+  it("takes a letter, an edit and an edited as words that tell one version from another", () => {
+    expect(versionMatch("Mix A", "Hold It Down (Mix B)")).toBe("other")
+    expect(versionMatch("Mix A", "Hold It Down (A Mix)")).toBe("same")
+    expect(versionMatch("Club Edit", "Hold It Down (Club Mix)")).toBe("other")
+    expect(versionMatch("Club Edit", "Hold It Down (Club Edited)")).toBe("other")
+    expect(versionMatch("Radio Edit", "Hold It Down (Radio Edit)")).toBe("same")
+  })
+
+  // 11. "(Original)" and "(Acoustic)" say what kind of recording it is: version parts.
+  it("takes '(Original)' and '(Acoustic)' as version parts", () => {
+    expect(versionParts("Hold It Down (Original)")).toEqual([{ text: "Original", start: 13, end: 23 }])
+    expect(versionParts("Hold It Down (Acoustic)")).toEqual([{ text: "Acoustic", start: 13, end: 23 }])
+    expect(versionMatch("Original", "Hold It Down (Acoustic)")).toBe("other")
+    expect(versionMatch("Acoustic", "Hold It Down (Original)")).toBe("other")
+    expect(versionMatch("Acoustic", "Hold It Down (Acoustic)")).toBe("same")
   })
 })
 
@@ -236,6 +260,25 @@ describe("versionParts", () => {
     expect(versionParts("Hold It Down")).toEqual([])
     expect(versionParts("Hold It Down (feat. Ursula Rucker)")).toEqual([])
     expect(versionParts("Hold It Down - 2003 Remaster")).toEqual([])
+  })
+
+  // 12. A bracket at the very start of a title is the title's own, never a version part.
+  it("takes a bracket at the very start of a title as the title's own", () => {
+    expect(versionParts("(Can't Live Without Your) Love and Affection")).toEqual([])
+    expect(versionParts("(Kaidi Tatham Remix) Hold It Down")).toEqual([])
+    expect(versionMatch("Kaidi Tatham", "(Kaidi Tatham Remix) Hold It Down")).toBe("none")
+    // Past that bracket the title reads as it always has.
+    expect(versionParts("Hold It Down (Kaidi Tatham Remix)")).toHaveLength(1)
+  })
+
+  // 13. A trailing featuring credit says nothing about the version: it must not hide the
+  // " - X Remix" part in front of it.
+  it("reads the dash version a trailing featuring credit follows", () => {
+    const title = "Track - Osunlade Remix (feat. Ursula Rucker)"
+    expect(versionParts(title)).toEqual([{ text: "Osunlade Remix", start: 5, end: 22 }])
+    expect(title.slice(5, 22)).toBe(" - Osunlade Remix")
+    expect(versionMatch("Osunlade Remix", title)).toBe("same")
+    expect(versionMatch("Kaidi Tatham", title)).toBe("other")
   })
 })
 
@@ -331,7 +374,9 @@ describe("a file's version and a source's version", () => {
     expect(d.title).not.toMatch(/kaidi/i)
   })
 
-  it("lets the audio win the name when the file's name says another version", () => {
+  // Changed with the owner's rule: the audio no longer wins the name. A fingerprint naming another
+  // version leaves the file's own version alone, and the clash still keeps it out of "matched".
+  it("keeps the file's own version when an audio fingerprint names another one", () => {
     const d = scoreTrack(
       realFile({
         candidates: [cand("acoustid", "4hero", "Hold It Down (Kaidi Tatham remix)", { fingerprint: true, sourceScore: 0.95 })],
@@ -343,6 +388,23 @@ describe("a file's version and a source's version", () => {
     expect(both.includes("kaidi") && both.includes("osunlade")).toBe(false)
   })
 
+  // The rule in full: with only an audio fingerprint naming another version, the name and the
+  // version are the file's own, it is never "matched", and the clash is still said out loud.
+  it("keeps the file's name and version when only an audio fingerprint names another one", () => {
+    const d = scoreTrack(
+      realFile({
+        candidates: [cand("acoustid", "4hero", "Hold It Down (Kaidi Tatham remix)", { fingerprint: true, sourceScore: 0.95 })],
+      })
+    )
+    const both = `${d.title} ${d.version ?? ""}`.toLowerCase()
+    expect(both).toContain("osunlade")
+    expect(both).not.toContain("kaidi")
+    expect(d.status).not.toBe("matched")
+    expect(d.warnings.some((w) => w.includes("file's name says"))).toBe(true)
+  })
+
+  // Changed with the owner's rule: the version kept is the file's own, not the audio's - so "osunlade"
+  // is there and the audio's "kaidi" is not.
   it("doesn't give the file both the name's version and the audio's", () => {
     const d = scoreTrack(
       realFile({
@@ -355,7 +417,8 @@ describe("a file's version and a source's version", () => {
     expect(d.status).not.toBe("matched")
     expect(d.warnings.filter((w) => w.includes("file's name says")).length).toBe(1)
     const both = `${d.title} ${d.version ?? ""}`.toLowerCase()
-    expect(both.includes("kaidi") && both.includes("osunlade")).toBe(false)
+    expect(both).toContain("osunlade")
+    expect(both).not.toContain("kaidi")
   })
 
   it("keeps a fingerprint's relevance: it is the audio itself", () => {
