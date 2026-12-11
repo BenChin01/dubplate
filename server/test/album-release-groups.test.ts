@@ -214,4 +214,56 @@ describe("albums put together by their release", () => {
     expect(albums[0]).not.toHaveProperty("ids")
     expect(albums[0]).not.toHaveProperty("releaseKey")
   })
+
+  it("gives a folder album a release only when more than half its tracks are on it", async () => {
+    const tracks = await library([
+      ["Boy In Da Corner (2003)", ["01.mp3", "02.mp3", "03.mp3", "04.mp3"]],
+      ["Singles", ["05.mp3", "06.mp3", "07.mp3", "08.mp3"]],
+    ])
+    tagged(tracks.map((t) => t.id), { album: "Boy In Da Corner" })
+    // "Boy In Da Corner (2003)" has 3 of its 4 tracks on the release, "Singles" 2 of 4:
+    // only the bigger folder is more than half on it.
+    tagged(["01.mp3", "02.mp3", "03.mp3", "05.mp3", "06.mp3"].map((n) => idOf(tracks, n)), { mbReleaseId: ALBUM })
+    const albums = listAlbums()
+    expect(albums).toHaveLength(2)
+    const corner = albums.find((a) => a.folder === path.join("Boy In Da Corner (2003)"))!
+    const singles = albums.find((a) => a.folder === path.join("Singles"))!
+    // Three of the four are on the release: more than half, so the folder is that album.
+    expect(corner.releaseKey).toBe(`musicbrainz:${ALBUM}`)
+    expect(corner.tracks).toBe(4)
+    expect(corner.ids).toHaveLength(4)
+    // Only half of "Singles" is on it: it stays a folder album with no release, and takes nothing.
+    expect(singles).not.toHaveProperty("releaseKey")
+    expect(singles).not.toHaveProperty("ids")
+  })
+
+  it("makes two folder albums of one release a single card", async () => {
+    const tracks = await library([
+      ["Boy In Da Corner (2003)", ["01.mp3", "02.mp3", "03.mp3"]],
+      ["Boy In Da Corner (Disc 2)", ["04.mp3", "05.mp3", "06.mp3"]],
+    ])
+    tagged(tracks.map((t) => t.id), { album: "Boy In Da Corner", mbReleaseId: ALBUM })
+    repo.updateTrack(idOf(tracks, "01.mp3"), { status: "done" })
+    repo.updateTrack(idOf(tracks, "04.mp3"), { status: "done" })
+    const albums = listAlbums()
+    expect(albums).toHaveLength(1)
+    expect(albums[0]).toMatchObject({ tracks: 6, toApprove: 4, done: 2, approved: 0, locked: false, releaseKey: `musicbrainz:${ALBUM}` })
+    expect(albums[0].ids).toHaveLength(6)
+    expect(albums[0].folders).toBe(2)
+  })
+
+  it("never joins tracks into an album of more than MAX_RELEASE_TRACKS", async () => {
+    await library([
+      ["One", Array.from({ length: 160 }, (_, i) => `01 - Track ${i}.mp3`)],
+      ["Two", Array.from({ length: 160 }, (_, i) => `02 - Track ${i}.mp3`)],
+    ])
+    // library() hands back one page of tracks, so every id is asked for by its own here.
+    const ids = repo.queryTracks({ limit: 1000 }).items.map((t) => t.id)
+    tagged(ids, { album: "Boy In Da Corner", mbReleaseId: ALBUM })
+    expect(ids).toHaveLength(320)
+    // 320 tracks are on the release, but joining the two folders would pass the limit: two cards.
+    const albums = listAlbums()
+    expect(albums).toHaveLength(2)
+    for (const a of albums) expect(a.tracks).toBe(160)
+  })
 })

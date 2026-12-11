@@ -140,7 +140,9 @@ export function listAlbums(): AlbumSummary[] {
     const locked = list.some((r) => r.locked)
     // At the top of a library, or most tracks naming different albums: a crate of singles, not a record.
     if (!locked && (!top || top.n < Math.max(2, Math.ceil(list.length * 0.6)))) continue
-    const release = mode(list.map(relKey).filter((k): k is string => !!k))?.value ?? null
+    // Only more than half of all the folder's tracks on one release make it that album's record.
+    const topRelease = mode(list.map(relKey).filter((k): k is string => !!k))
+    const release = topRelease && topRelease.n > list.length / 2 ? topRelease.value : null
     const ids = list.map((r) => r.id).sort((a, b) => a - b)
     const summary: AlbumSummary = {
       libraryId: list[0].library_id,
@@ -154,9 +156,26 @@ export function listAlbums(): AlbumSummary[] {
       cover: coverOf(list),
       ...(release ? { ids, releaseKey: release } : {}),
     }
-    out.push(summary)
     for (const r of list) inFolderAlbum.add(r.id)
-    if (release) byRelease.set(`${list[0].library_id}\0${release}`, { summary, rows: list })
+    // Two folders of one library holding the same record are one card: the later one is merged
+    // into the first, unless that would make the album bigger than MAX_RELEASE_TRACKS - then
+    // the folder keeps its own card.
+    const merged = release ? byRelease.get(`${list[0].library_id}\0${release}`) : undefined
+    if (merged) {
+      const all = [...merged.rows, ...list]
+      if (all.length <= MAX_RELEASE_TRACKS) {
+        merged.rows = all
+        merged.summary.tracks = all.length
+        Object.assign(merged.summary, countsOf(all), { locked: all.some((r) => r.locked) })
+        merged.summary.ids = all.map((r) => r.id).sort((a, b) => a - b)
+        const folders = new Set(all.map((r) => recordFolder(r.rel_dir))).size
+        if (folders > 1) merged.summary.folders = folders
+        continue
+      }
+    }
+    out.push(summary)
+    // The first folder album of a record is the one loose tracks of that release join.
+    if (release && !merged) byRelease.set(`${list[0].library_id}\0${release}`, { summary, rows: list })
   }
   // The tracks matched to one release, wherever their files sit: grouped per library, and
   // left out when a folder album of that library already shows the album, when there's only
@@ -172,6 +191,8 @@ export function listAlbums(): AlbumSummary[] {
   }
   for (const [gk, list] of releases) {
     const album = byRelease.get(gk)
+    // Joining never makes an album bigger than MAX_RELEASE_TRACKS.
+    if (album && album.rows.length + list.length > MAX_RELEASE_TRACKS) continue
     if (album) {
       // Tracks of the release a folder album goes by, in other folders: they're that album.
       const all = [...album.rows, ...list]
