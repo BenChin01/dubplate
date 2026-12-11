@@ -109,6 +109,61 @@ describe("versionMatch", () => {
     expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down (Deluxe Edition)")).toBe("none")
     expect(versionMatch("VIP", "Shake Ur Body (Dubplate)")).toBe("other")
   })
+
+  // 1. Nested round brackets, like the square ones: one part, not two.
+  it("reads one level of round nesting as a single part", () => {
+    expect(versionMatch("Kaidi Tatham", "Hold It Down (Kaidi Tatham Remix (2024 Remaster))")).toBe("same")
+    expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down (Kaidi Tatham Remix (Kaidi Tatham Remix))")).toBe("other")
+    expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down (Remix (Radio Edit))")).toBe("other")
+    expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down (Remix (Edit))")).toBe("none")
+  })
+
+  // 2. "Original" counts only where the file's version has no other words.
+  it("takes a version with words of its own as a named one, not an original", () => {
+    expect(versionMatch("Original Sin Remix", "Hold It Down (Original Sin Remix)")).toBe("same")
+    expect(versionMatch("Original Sin Remix", "Hold It Down (Kaidi Tatham Remix)")).toBe("other")
+    // Its own words say nothing, so the source's parts name nobody.
+    expect(versionMatch("Original Sin Remix", "Hold It Down (Original Mix)")).toBe("none")
+    // The rule the file's own words make plain, unchanged.
+    expect(versionMatch("Original", "Hold It Down (Dubplate)")).toBe("other")
+    expect(versionMatch("Original Mix", "Hold It Down (Original Mix)")).toBe("same")
+  })
+
+  // 3. Letters and digits of every script count; a year only drops out of a remaster part.
+  it("keeps words of every script apart, and only drops a year in a remaster", () => {
+    expect(versionMatch("田中 Remix", "Hold It Down (田中 Remix)")).toBe("same")
+    expect(versionMatch("田中 Remix", "Hold It Down (佐藤 Remix)")).toBe("other")
+    expect(versionMatch("1999 Mix", "Hold It Down (1999 Mix)")).toBe("same")
+    expect(versionMatch("1999 Mix", "Hold It Down (2024 Mix)")).toBe("other")
+    expect(versionMatch("Todd Terry 2024 Remix", "Hold It Down (Todd Terry 2024 Remix)")).toBe("same")
+    expect(versionMatch("Todd Terry", "Hold It Down (Todd Terry Remix [2024 Remaster])")).toBe("same")
+  })
+
+  // 4. "by" is a word every version shares.
+  it("takes 'by' as a word that never tells one version from another", () => {
+    expect(versionMatch("Remix by Todd Terry", "Hold It Down (Todd Terry Remix)")).toBe("same")
+    expect(versionMatch("Todd Terry Remix", "Hold It Down (Remix by Todd Terry)")).toBe("same")
+    expect(versionMatch("Remix by Todd Terry", "Hold It Down (Kaidi Tatham Remix)")).toBe("other")
+  })
+
+  // 5. A candidate's parts are weighed together, as their union.
+  it("compares the file's words with the union of all the candidate's version parts", () => {
+    expect(versionMatch("Todd Terry Remix", "Track (Todd Terry Remix) (Instrumental)")).toBe("other")
+    expect(versionMatch("Todd Terry", "Track (Todd Terry Remix) [2024 Remaster]")).toBe("same")
+    expect(versionMatch("Todd Terry Remix", "Track [2024 Remaster] (Todd Terry Remix)")).toBe("same")
+    expect(versionMatch("Kaidi Tatham", "Track (Kaidi Tatham Remix) (Tatham Kaidi Dubplate)")).toBe("other")
+  })
+
+  // 6. Parts that together say only "a remix" name nobody - not a clash.
+  it("says nothing when the candidate's parts together have no words", () => {
+    expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down (Remix)")).toBe("none")
+    expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down (Remix) (Edit)")).toBe("none")
+    expect(versionMatch("Osunlade's Diaspora Remix", "Hold It Down (Mix)")).toBe("none")
+    // A file whose version is only generic words keeps its answer: a source naming a remixer
+    // is "named", and one naming nobody is "same".
+    expect(versionMatch("Remix", "Hold It Down (Kaidi Tatham Remix)")).toBe("named")
+    expect(versionMatch("Remix", "Hold It Down (Remix)")).toBe("same")
+  })
 })
 
 describe("versionParts", () => {
@@ -122,6 +177,13 @@ describe("versionParts", () => {
     const title = "Hold It Down (Kaidi Tatham Remix [2024 Remaster])"
     expect(versionParts(title)).toEqual([{ text: "Kaidi Tatham Remix [2024 Remaster]", start: 13, end: 49 }])
     expect(title.slice(13, 49)).toBe("(Kaidi Tatham Remix [2024 Remaster])")
+  })
+
+  it("reads nested round brackets as one part", () => {
+    const title = "Hold It Down (Kaidi Tatham Remix (2024 Remaster))"
+    expect(versionParts(title)).toEqual([{ text: "Kaidi Tatham Remix (2024 Remaster)", start: 13, end: 49 }])
+    expect(title.slice(13, 49)).toBe("(Kaidi Tatham Remix (2024 Remaster))")
+    expect(versionParts("Hold It Down (Remix (Radio Edit))")).toEqual([{ text: "Remix (Radio Edit)", start: 13, end: 33 }])
   })
 
   it("gives a trailing dash part, brackets and \" - \" and all", () => {
@@ -215,6 +277,15 @@ describe("a file's version and a source's version", () => {
     const d = scoreTrack(
       realFile({
         candidates: [cand("musicbrainz", "4hero", "Hold It Down (Kaidi Tatham Remix [2024 Remaster])"), cand("deezer", "4hero", "Hold It Down")],
+      })
+    )
+    expect(d.title).not.toMatch(/kaidi/i)
+  })
+
+  it("cuts a source's round-nested version part too", () => {
+    const d = scoreTrack(
+      realFile({
+        candidates: [cand("musicbrainz", "4hero", "Hold It Down (Kaidi Tatham Remix (2024 Remaster))"), cand("deezer", "4hero", "Hold It Down")],
       })
     )
     expect(d.title).not.toMatch(/kaidi/i)
