@@ -408,6 +408,32 @@ describe("a file's version and a source's version", () => {
     expect(d.version ?? "").not.toMatch(/live.*live/i)
   })
 
+  it("doesn't take the whole title as saying 'Live' when the tags say 'Live Up (2001 Remaster)'", () => {
+    const filename = "Bob Marley - Live Up.mp3"
+    const d = scoreTrack(
+      input({
+        heuristic: parseFilename(filename),
+        tags: { title: "Live Up (2001 Remaster)" },
+        context: { filename, folders: [], preferOwnRelease: true },
+        candidates: [cand("musicbrainz", "Bob Marley", "Live Up"), cand("deezer", "Bob Marley", "Live Up (Live)")],
+      })
+    )
+    expect(d.title).not.toMatch(/\(live\)/i)
+  })
+
+  it("doesn't take a track-numbered name as saying 'Live'", () => {
+    const filename = "01. Live Up.mp3"
+    const d = scoreTrack(
+      input({
+        heuristic: parseFilename(filename),
+        tags: { artist: "Bob Marley", title: "Live Up" },
+        context: { filename, folders: [], preferOwnRelease: true },
+        candidates: [cand("musicbrainz", "Bob Marley", "Live Up"), cand("deezer", "Bob Marley", "Live Up (Live)")],
+      })
+    )
+    expect(d.title).not.toMatch(/\(live\)/i)
+  })
+
   it("leaves a title alone when the artist is 'Live'", () => {
     const filename = "Live - Lightning Crashes.mp3"
     const d = scoreTrack(

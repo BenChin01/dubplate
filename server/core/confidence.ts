@@ -92,33 +92,49 @@ function dropOtherVersions(title: string, fileVersion: string | undefined): stri
 }
 
 /**
- * The version this file really states. A trailing position label ("Part 1", "CD 2") is dropped;
- * anything else stands as it is, except the words a filename parser only guesses ("Live",
- * "Special", "Dubplate") - those need the file to say them, as a whole word, in brackets or in
- * the last " - " segment of its own name.
+ * The version this file really states. Trailing position labels ("Part 1", "CD 2") are dropped,
+ * however many are stacked; anything else stands as it is, except the words a filename parser only
+ * guesses ("Live", "Special", "Dubplate") - those need the file to say them, as a whole word, in
+ * brackets or as a last " - " segment that is only that word or that word with a version word.
  */
 function statedVersion(version: string | undefined, input: ScoreInput, fromAi = false, readingTitle = ""): string | undefined {
   if (!version) return undefined
   const texts = [...(input.context?.versionSays ?? [input.context?.filename]), input.tags.title].filter((t): t is string => !!t)
-  // What the parser appends about where the track sits is not a version: "Remix, Part 1" -> "Remix".
-  const stated = version
-    .replace(/(?:^|[\s,]+)(?:side\s+[a-h]|parts?\s*\d+|pt\.?\s*\d+|discs?\s*\d+|cd\s*\d+)$/i, "")
-    .trim()
-    .replace(/[,\s:;-]+$/, "")
+  const withoutBrackets = (s: string) => {
+    let out = s
+    let previous = ""
+    while (out !== previous) {
+      previous = out
+      out = previous.replace(/\([^()]*\)|\[[^\]]*\]/g, " ")
+    }
+    return collapseSpaces(out)
+  }
+  // What the parser appends about where the track sits is not a version: "Remix, CD 1, Part 1" -> "Remix".
+  const position = /(?:^|[\s,]+)(?:side\s+[a-h]|parts?\s*\d+|pt\.?\s*\d+|discs?\s*\d+|cd\s*\d+)$/i
+  let stated = version
+  let previous = ""
+  while (stated !== previous) {
+    previous = stated
+    stated = previous.replace(position, "").trim().replace(/[,\s:;-]+$/, "")
+  }
   if (!stated) return undefined
   // Only these three are words a parser reads out of a name; every other version is the file's own.
   if (!/^(?:live|special|dubplate)$/i.test(stated)) return stated
   // The AI read the file, so it is not a guess from the name.
   if (fromAi) return stated
   const says = new RegExp(String.raw`\b${stated}\b`, "i")
+  const segment = new RegExp(String.raw`^(?:${stated}$|${stated}\s+(?:version|mix|edit|at|in|from)\b)`, "i")
+  const title = readingTitle.trim().toLowerCase()
   for (const text of texts) {
     const looked = text.replace(/_/g, " ")
     // (a) written as a whole word inside one of the file's brackets
     for (const part of looked.match(/\([^()]*\)|\[[^\]]*\]/g) ?? []) if (says.test(part)) return stated
-    // (b) written as a whole word in the last " - " segment, unless that is only the title itself
+    // (b) the last " - " segment is only the guessed word, or that word with a version word,
+    //     and isn't the reading's title.
     const segments = looked.replace(/\.[a-z0-9]{1,5}$/i, "").split(" - ")
-    const last = segments[segments.length - 1]
-    if (last && last !== readingTitle && !readingTitle.includes(last) && says.test(last)) return stated
+    if (segments.length < 2) continue
+    const last = withoutBrackets(segments[segments.length - 1] ?? "")
+    if (last && last.toLowerCase() !== title && segment.test(last)) return stated
   }
   return undefined
 }
