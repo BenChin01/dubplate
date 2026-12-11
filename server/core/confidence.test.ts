@@ -211,23 +211,18 @@ describe("versionParts", () => {
     expect(versionParts("Song (Live 1994)").map((p) => p.text)).toEqual(["Live 1994"])
     expect(versionParts("Song (Live - 1994)").map((p) => p.text)).toEqual(["Live - 1994"])
     expect(versionParts("Song (Live in 1994)").map((p) => p.text)).toEqual(["Live in 1994"])
-    // D.
-    expect(versionParts("Song (Live on KEXP)").map((p) => p.text)).toEqual(["Live on KEXP"])
-    expect(versionParts("Song (Live on BBC)").map((p) => p.text)).toEqual(["Live on BBC"])
     // E.
     expect(versionParts("Song (Recorded Live)").map((p) => p.text)).toEqual(["Recorded Live"])
     expect(versionParts("Song (1994 Live)").map((p) => p.text)).toEqual(["1994 Live"])
-    expect(versionParts("Song (BBC Live)").map((p) => p.text)).toEqual(["BBC Live"])
-    expect(versionParts("Song (MTV Live)").map((p) => p.text)).toEqual(["MTV Live"])
     expect(versionParts("Song (Recorded Live Version)").map((p) => p.text)).toEqual(["Recorded Live Version"])
   })
 
-  it("reads an ALL CAPS first word as the song's own words, not a station", () => {
-    // A title in ALL CAPITALS gives no case clue, so "(WE LIVE)" and "(THEY LIVE)" are song words -
-    // while "Recorded" and a year still name a live credit however they are cased.
+  it("reads a capital-letters first word that is not a year as the song's own words", () => {
+    // "Recorded" and a year (19xx or 20xx) still name a live credit however they are cased; a
+    // capital-letters station name is not accepted any more: "(BBC Live)" is an accepted miss.
     expect(versionParts("SONG (WE LIVE)")).toEqual([])
     expect(versionParts("SONG (THEY LIVE)")).toEqual([])
-    expect(versionParts("Song (BBC Live)").map((p) => p.text)).toEqual(["BBC Live"])
+    expect(versionParts("Song (BBC Live)").map((p) => p.text)).toEqual([])
     expect(versionParts("SONG (RECORDED LIVE)").map((p) => p.text)).toEqual(["RECORDED LIVE"])
   })
 
@@ -262,6 +257,19 @@ describe("versionParts", () => {
     expect(versionParts("Song (Live in Paris)")).toEqual([])
     expect(versionParts("Song (Live from Brixton)")).toEqual([])
     expect(versionParts("Song (Live: Wembley)")).toEqual([])
+    expect(versionParts("SONG (LIVE ON EARTH)")).toEqual([])
+    expect(versionParts("Song (Live on LOVE)")).toEqual([])
+    expect(versionParts("Song (Live on 100)")).toEqual([])
+    expect(versionParts("Song (WE Live)")).toEqual([])
+    expect(versionParts("Song (Live 1000 Years)")).toEqual([])
+    expect(versionParts("Song (Live 2000 Lives)")).toEqual([])
+    expect(versionParts("Song (Live in 3000)")).toEqual([])
+    expect(versionParts("Song (Live at Your Own Pace)")).toEqual([])
+    // Accepted misses now that the station shape is gone: "(Live on KEXP)" and "(BBC Live)".
+    expect(versionParts("Song (Live on KEXP)")).toEqual([])
+    expect(versionParts("Song (BBC Live)")).toEqual([])
+    expect(versionParts("Song (Live on BBC)")).toEqual([])
+    expect(versionParts("Song (MTV Live)")).toEqual([])
   })
 
   it("reads a re-issue that also names the recording it is", () => {

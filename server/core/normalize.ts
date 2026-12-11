@@ -214,10 +214,10 @@ export function versionParts(title: string | undefined | null): TitleVersionPart
     // Version)" is not a version part, it says where the recording came from.
     if (reissueOnly(m[1])) continue
     // A part whose only version word is "live" is a version only when it is one of the exact shapes
-    // the test below lists: "(Live)", "(Live at the Lyceum)", "(Live, 1975)", "(Live on KEXP)",
+    // the test below lists: "(Live)", "(Live at the Lyceum)", "(Live, 1975)", "(Live in 1994)",
     // "(Recorded Live)". Anything else - "(Where We Live)", "(Live a Little)", "(Wembley Live)",
-    // "(Live in Paris)" - is the song's own words: cutting a song word out of a title is the worse
-    // outcome, so the misses are accepted.
+    // "(Live in Paris)", "(Live on KEXP)", "(BBC Live)" - is the song's own words: cutting a song
+    // word out of a title is the worse outcome, so the misses are accepted.
     if (onlyLiveWords(m[1]) && songWordsLive(m[1])) continue
     if (isVersionPart(m[1])) out.push({ text: m[1], start: m.index, end: m.index + m[0].length })
   }
@@ -316,18 +316,12 @@ const LIVE_WORD = /\blive\b/gi
  *  0. More than one "live" in the part: "(Live and Let Live)", "(Live, Baby, Live)".
  *  A. The part is "Live" or "Live Version" (any case).
  *  B. "live" then whitespace and "at" + whitespace, "@" or "à" + whitespace, then more text:
- *     "(Live at the Lyceum)", "(Live @ Wembley)", "(Live à Paris)". An accentless "a" is not
- *     accepted, so "(Live a Paris)" is song words.
- *  C. "live in Concert", or "live" then optional whitespace/punctuation and a four digit year,
- *     with optional text after the year: "(Live in Concert)", "(Live, 1975)", "(Live 1994)",
- *     "(Live - 1994)", "(Live in 1994)".
- *  D. "live on" and then one word of 2 to 6 capital letters or digits only: "(Live on KEXP)",
- *     "(Live on BBC)".
- *  E. Exactly two words whose second is "live", optionally followed by "version", when the first
- *     word is "Recorded", a four digit year, or 2 to 6 capital letters only: "(Recorded Live)",
- *     "(1994 Live)", "(BBC Live)", "(MTV Live)", "(Recorded Live Version)". A capital-letters
- *     first word is taken as a station only when "live" is not all capitals too - in an ALL CAPS
- *     title the case says nothing, so "(WE LIVE)", "(THEY LIVE)" are the song's own words.
+ *     "(Live at the Lyceum)", "(Live @ Wembley)", "(Live à Paris)". Not when the word right
+ *     after at/@/à is a possessive pronoun ("(Live at Your Own Pace)").
+ *  C. "live in Concert", or "live" then a four digit year (19xx or 20xx) that ends the part:
+ *     "(Live, 1975)", "(Live 1994)", "(Live in 1994)".
+ *  E. Only "Recorded Live" / "Recorded Live Version" and "<year> Live" / "<year> Live Version
+ *     (any case), where the year is 19xx or 20xx.
  */
 function songWordsLive(text: string): boolean {
   const t = text.replace(/['’]/g, "").trim()
@@ -336,24 +330,22 @@ function songWordsLive(text: string): boolean {
   if ((t.match(LIVE_WORD) ?? []).length > 1) return true
   // A. "live", or "live version", and nothing else.
   if (/^live(?:\s+version)?$/i.test(t)) return false
-  // B. "live" leads where the recording happened; no accentless "a" branch.
-  if (/^live\s+(?:at\s+\S|@\s*\S|à\s+\S)/i.test(t)) return false
-  // C. "live in Concert", or "live" then a four digit year, with optional text after it.
+  // B. "live" leads where the recording happened, but not when the word right after at/@/à is a
+  // possessive pronoun: "(Live at Your Own Pace)" is the song's own words.
+  const afterAt = t.match(/^live\s+(?:at\s+(\S+)|@\s*(\S+)|à\s+(\S+))/i)
+  if (afterAt) {
+    const word = afterAt[1] ?? afterAt[2] ?? afterAt[3] ?? ""
+    if (!/^(?:your|my|our|his|her|their|its)$/i.test(word)) return false
+  }
+  // C. "live in Concert", or "live" then a year (19xx or 20xx) that ends the part.
   if (/^live\s+in\s+concert$/i.test(t)) return false
-  if (/^live(?:\s+in)?\s*[,–\-:]?\s*\d{4}(?:\b.*)?$/i.test(t)) return false
-  // D. "live on" and then one word of 2 to 6 capital letters or digits only.
-  if (words.length === 3 && /^live$/i.test(words[0] ?? "") && /^on$/i.test(words[1] ?? "") && /^[A-Z0-9]{2,6}$/.test(words[2] ?? "")) return false
-  // E. Exactly two words ending in "live" (optionally then "version") with a first word that
-  // names a recording credit rather than the song's own words.
+  if (/^live(?:\s+in)?\s*[,–\-:]?\s*(?:19|20)\d{2}$/i.test(t)) return false
+  // E. Only "Recorded Live" / "Recorded Live Version" and "<year> Live" / "<year> Live Version",
+  // where the year is 19xx or 20xx.
   const tailIsVersion = words.length === 3 && /^version$/i.test(words[2] ?? "")
-  const liveAt = words.length - 1 - (tailIsVersion ? 1 : 0)
-  if ((words.length === 2 || (tailIsVersion && words.length === 3)) && words[liveAt]?.toLowerCase() === "live") {
+  if ((words.length === 2 || (tailIsVersion && words.length === 3)) && words[1]?.toLowerCase() === "live") {
     const first = words[0] ?? ""
-    // A capital-letters first word is a station ("BBC Live") only when "live" is not shouted too:
-    // an ALL CAPS title gives no case clue, so "(WE LIVE)", "(THEY LIVE)" are the song's own words.
-    const live = words[liveAt] ?? ""
-    const liveCapped = live === live.toUpperCase()
-    if (/^recorded$/i.test(first) || /^\d{4}$/.test(first) || (/^[A-Z]{2,6}$/.test(first) && !liveCapped)) return false
+    if (/^recorded$/i.test(first) || /^(?:19|20)\d{2}$/.test(first)) return false
   }
   return true
 }
