@@ -199,6 +199,8 @@ describe("versionParts", () => {
     expect(versionParts("Song (1994 Live)").map((p) => p.text)).toEqual(["1994 Live"])
     expect(versionParts("Song (BBC Live)").map((p) => p.text)).toEqual(["BBC Live"])
     expect(versionParts("Song (Wembley Live)").map((p) => p.text)).toEqual(["Wembley Live"])
+    expect(versionParts("Song (Live at Wembley)").map((p) => p.text)).toEqual(["Live at Wembley"])
+    expect(versionParts("Song (Live, 1975)").map((p) => p.text)).toEqual(["Live, 1975"])
     expect(versionParts("Song (Recorded Live Version)").map((p) => p.text)).toEqual(["Recorded Live Version"])
   })
 
@@ -210,6 +212,7 @@ describe("versionParts", () => {
     expect(versionParts("Song (Let Us Live)")).toEqual([])
     expect(versionParts("Song (You Only Live Twice)")).toEqual([])
     expect(versionParts("Song (Long Live the King)")).toEqual([])
+    expect(versionParts("Song (We All Live Here)")).toEqual([])
   })
 
   it("reads a live version where punctuation joins the words before it", () => {
