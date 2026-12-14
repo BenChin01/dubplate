@@ -161,18 +161,31 @@ export function pickRelease(releases: ReleaseInfo[], ctx: ReleaseContext): Relea
     return alt && alt !== choice.release && !own(choice.release) ? { ...choice, ownAlternative: alt } : choice
   }
 
+  // A continuous mix, a 20-minute-plus track, or a whole side in one file: the file *is* the mix.
+  const continuous = CONTINUOUS.test(`${ctx.version ?? ""} ${ctx.filename}`) || (!ctx.wholeSide && (ctx.duration ?? 0) >= 20 * 60)
+  // The best of the artist's own releases this version is on, if there is one.
+  const ownForThisVersion = () => [...pool].filter((r) => own(r) && lengthOk(r)).sort(compare)[0]
+  // A stale tag or folder naming someone else's release loses to the artist's own album, EP or
+  // single with this version on it - unless the file really is a continuous mix.
+  const notOwn = (r: ReleaseInfo, said: string) => {
+    if (own(r) || continuous) return undefined
+    const mine = ownForThisVersion()
+    return mine
+      ? withOwn({ release: mine, reason: `the artist's own ${KIND_LABEL[mine.kind]} has this version; ${said} named a ${KIND_LABEL[r.kind]}`, considered: releases.length })
+      : undefined
+  }
+
   // 1. The file names its release: its album tag, or a folder called after it.
   const named = (text: string | undefined) => (text ? pool.find((r) => titleSimilarity(r.title, text) >= 0.9) : undefined)
   const byTag = named(ctx.albumTag)
-  if (byTag) return withOwn({ release: byTag, reason: `the file's album tag names this ${KIND_LABEL[byTag.kind]}`, considered: releases.length })
+  if (byTag) return notOwn(byTag, "the file's album tag") ?? withOwn({ release: byTag, reason: `the file's album tag names this ${KIND_LABEL[byTag.kind]}`, considered: releases.length })
   for (const folder of ctx.folders.slice(0, 2)) {
     const byFolder = named(folder)
-    if (byFolder) return withOwn({ release: byFolder, reason: `the folder is named after this ${KIND_LABEL[byFolder.kind]}`, considered: releases.length })
+    if (byFolder) return notOwn(byFolder, "the folder") ?? withOwn({ release: byFolder, reason: `the folder is named after this ${KIND_LABEL[byFolder.kind]}`, considered: releases.length })
   }
 
   // 2. A continuous mix belongs to the DJ mix it's from.
   const mixes = pool.filter((r) => r.kind === "dj-mix")
-  const continuous = CONTINUOUS.test(`${ctx.version ?? ""} ${ctx.filename}`) || (!ctx.wholeSide && (ctx.duration ?? 0) >= 20 * 60)
   if (mixes.length && continuous) {
     const mix = [...mixes].sort(compare)[0]
     return withOwn({ release: mix, reason: "a continuous mix, so it keeps the DJ mix it's from", considered: releases.length })

@@ -65,9 +65,10 @@ const CASES: Case[] = [
     expect: { album: "Dread & Terrible", kind: "album", risk: "low", releaseId: "album-1" },
   },
   {
-    name: "the file's own album tag names the compilation: it keeps that relationship",
+    // Owner's rule (14 Dec 2026): a stale tag naming a compilation no longer keeps the song off the artist's own album.
+    name: "the file's own album tag names the compilation, but the artist's own album has this version: the album wins",
     decide: () => score("Chronixx - Here Comes Trouble.mp3", [mb("Chronixx", "Here Comes Trouble", [ALBUM, COMPILATION]), other("discogs", "Chronixx", "Here Comes Trouble")], { tags: { album: "NOW That's What I Call Music! 85" } }),
-    expect: { album: "NOW That's What I Call Music! 85", kind: "compilation", releaseId: "now-85" },
+    expect: { album: "Dread & Terrible", kind: "album", releaseId: "album-1" },
   },
   {
     name: "a continuous mix keeps the DJ mix it's from, which isn't just another compilation",
