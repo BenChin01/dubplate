@@ -602,6 +602,17 @@ export interface MbSubmission {
   updatedAt: string
 }
 
+/** An album saved whose tracks are all cut, and that MusicBrainz has never heard of: adding it is one tap. */
+export interface MbReadyAlbum {
+  title: string
+  albumArtist: string | null
+  year: number | null
+  trackIds: number[]
+  tracks: number
+  /** "discogs" when Discogs already knows the release, "none" when no database does */
+  source: "discogs" | "none"
+}
+
 /** One track of a Discogs release, as the "Discogs code" box shows it. */
 export interface DiscogsTrackRow {
   /** its place in the release's list of playable tracks (headings left out) */

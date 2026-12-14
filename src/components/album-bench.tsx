@@ -10,7 +10,7 @@ import { useRef, useState } from "react"
 import type { KeyboardEvent, ReactNode, RefObject } from "react"
 import { Link } from "react-router"
 import { toast } from "sonner"
-import type { AlbumProposal, ClusterSummary } from "@shared/types"
+import type { AlbumProposal, ClusterSummary, MbReadyAlbum } from "@shared/types"
 import { AlbumWorkspace } from "@/components/album-workspace"
 import { TagCompare, type AlbumFields } from "@/components/tag-compare"
 import { MusicBrainzDialog } from "@/components/track-decision"
@@ -200,6 +200,35 @@ function ClusterSection({
   )
 }
 
+/** The albums saved that MusicBrainz has never heard of: one tap opens its release editor. */
+function MbReadySection({ albums, onPick }: { albums: MbReadyAlbum[]; onPick: (a: MbReadyAlbum) => void }) {
+  if (!albums.length) return null
+  return (
+    <>
+      <div className="h">Ready to add to MusicBrainz · {albums.length}</div>
+      {albums.map((a) => (
+        <div
+          key={a.trackIds.join("-")}
+          className="row"
+          style={{ cursor: "pointer" }}
+          role="button"
+          tabIndex={0}
+          onClick={() => onPick(a)}
+          onKeyDown={(e) => pickKeys(e, () => onPick(a))}
+        >
+          <span className="ic">🎼</span>
+          <div>
+            <div className="t">{[a.albumArtist, a.title].filter(Boolean).join(" – ") || a.title}</div>
+            <div className="s">
+              {a.tracks} track{a.tracks === 1 ? "" : "s"} · {a.source === "discogs" ? "on Discogs only" : "not on any database"}
+            </div>
+          </div>
+        </div>
+      ))}
+    </>
+  )
+}
+
 /** One album cluster on the right: its cover, what its proposal says, and the workspace when it's selected. */
 function AlbumRow({
   cluster,
@@ -273,6 +302,9 @@ export function AlbumBench() {
   const [searching, setSearching] = useState<string | null>(null)
   const [status, setStatus] = useState<string | null>(null)
   const [mbOpen, setMbOpen] = useState(false)
+  /** an album saved that MusicBrainz has never heard of, whose release editor is open */
+  const [mbReadyAlbum, setMbReadyAlbum] = useState<MbReadyAlbum | null>(null)
+  const mbReadyQuery = useQuery({ queryKey: ["albums", "mb-ready"], queryFn: api.mbReady })
   const stopping = useRef(false)
   const panelRef = useRef<HTMLDivElement | null>(null)
   const setsRef = useRef<HTMLDivElement | null>(null)
@@ -429,6 +461,7 @@ export function AlbumBench() {
               }}
             />
           ))}
+          <MbReadySection albums={mbReadyQuery.data ?? []} onPick={(a) => setMbReadyAlbum(a)} />
         </div>
         <div className="pane" style={{ borderRight: 0 }}>
           <div className="h">Albums · matched one at a time</div>
@@ -464,6 +497,15 @@ export function AlbumBench() {
           selection={{ ids: pickedAlbum.trackIds }}
           count={pickedAlbum.tracks}
           onDone={refresh}
+        />
+      )}
+      {mbReadyAlbum && (
+        <MusicBrainzDialog
+          open
+          onOpenChange={(o) => !o && setMbReadyAlbum(null)}
+          selection={{ ids: mbReadyAlbum.trackIds }}
+          count={mbReadyAlbum.tracks}
+          onDone={() => void mbReadyQuery.refetch()}
         />
       )}
     </div>

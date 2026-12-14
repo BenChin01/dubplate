@@ -22,6 +22,7 @@ import { completeMbSubmission, listMbSubmissions, markMbSubmitted, startMbSubmis
 import { applyDiscogsRelease, lookupDiscogs } from "./discogs-code"
 import { albumTrackIds, applyAlbum, listAlbums, proposeAlbum, releaseAlbum, type ApplyAlbum } from "./albums"
 import { listClusters } from "./clusters-list"
+import { listMbReady } from "./mb-ready"
 import { recordTrackIds } from "./positions"
 import { trackInsight } from "./steps"
 import * as auth from "./auth"
@@ -766,6 +767,9 @@ export function createApp() {
 
   // ---- albums: the tracks of one record tagged together, approved with one OK ----
   app.get("/api/albums", (c) => c.json(listAlbums()))
+
+  /** The albums saved that MusicBrainz has never heard of: ready to add in one tap. */
+  app.get("/api/albums/mb-ready", (c) => c.json(listMbReady()))
 
   /** What a library's files group into by their own tags, before anything is looked up. */
   app.get("/api/clusters", (c) => c.json(listClusters()))
