@@ -295,7 +295,13 @@ export function AlbumBench() {
   const clusters = clusterQuery.data ?? []
   const albumClusters = clusters.filter((c) => c.kind === "album")
   const [q, setQ] = useState("")
+  /** how many album rows the right pane draws; "Show more" adds 200 */
+  const [albumLimit, setAlbumLimit] = useState(200)
   const [pickedKey, setPickedKey] = useState<string | null>(null)
+  const capped = albumClusters.slice(0, albumLimit)
+  /** the picked album is always drawn, added after the capped rows when it's beyond them */
+  const pickedBeyond = pickedKey && !capped.some((c) => clusterKey(c) === pickedKey) ? albumClusters.find((c) => clusterKey(c) === pickedKey) : undefined
+  const shownAlbums = pickedBeyond ? [...capped, pickedBeyond] : capped
   /** the track in the album being compared; cleared whenever another album is picked */
   const [trackId, setTrackId] = useState<number | null>(null)
   const [running, setRunning] = useState(false)
@@ -315,14 +321,14 @@ export function AlbumBench() {
   const isSet = picked?.kind === "set"
   /** Every album cluster's proposal, read from the cache: the bench never fetches one on its own. */
   const proposals = useQueries({
-    queries: albumClusters.map((c) => ({
+    queries: shownAlbums.map((c) => ({
       queryKey: proposalKey(c.trackIds),
       queryFn: () => api.albumPropose({ ids: c.trackIds }, {}),
       staleTime: 60_000,
       enabled: false,
     })),
   })
-  const rows = albumClusters.map((c, i) => ({ cluster: c, proposal: proposals[i]?.data ?? null, searching: searching === clusterKey(c) }))
+  const rows = shownAlbums.map((c, i) => ({ cluster: c, proposal: proposals[i]?.data ?? null, searching: searching === clusterKey(c) }))
   const pickedRow = rows.find((r) => clusterKey(r.cluster) === pickedKey) ?? null
   const ready = pickedRow ? wholeRelease(pickedRow.proposal) : false
   /** what TagCompare falls back on for the selected track: the album it sits on */
@@ -486,6 +492,13 @@ export function AlbumBench() {
                 <AlbumWorkspace key={clusterKey(r.cluster)} target={{ ids: r.cluster.trackIds }} onSaved={refresh} onSelectTrack={setTrackId} compact />
               </AlbumRow>
             ))
+          )}
+          {albumClusters.length > capped.length && (
+            <div style={{ padding: 6 }}>
+              <button type="button" className="btn" onClick={() => setAlbumLimit((n) => n + 200)}>
+                Show more ({albumClusters.length - capped.length} left)
+              </button>
+            </div>
           )}
         </div>
       </div>

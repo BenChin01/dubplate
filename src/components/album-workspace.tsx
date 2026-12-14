@@ -110,7 +110,7 @@ export function AlbumWorkspace({ target, onSaved, onSelectTrack, compact }: { ta
           .filter(Boolean)
           .join(" · "),
       })
-      void qc.invalidateQueries()
+      for (const queryKey of [["clusters"], ["albums"], ["track"], ["album-proposal", key]]) void qc.invalidateQueries({ queryKey })
       if (!approve) return
       setWriting(true)
       void api
