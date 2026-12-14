@@ -1,9 +1,13 @@
 import { HugeiconsIcon } from "@hugeicons/react"
-import { Album02Icon, Tick02Icon } from "@hugeicons/core-free-icons"
-import { useQuery } from "@tanstack/react-query"
+import { Add01Icon, Album02Icon, FingerPrintIcon, LinkSquare02Icon, RefreshIcon, Tick02Icon } from "@hugeicons/core-free-icons"
+import { useMutation, useQuery } from "@tanstack/react-query"
 import { useState } from "react"
+import { Link } from "react-router"
+import { toast } from "sonner"
 import type { AlbumSummary, ClusterSummary } from "@shared/types"
 import { AlbumDialog } from "@/components/album-dialog"
+import { AlbumWorkspace } from "@/components/album-workspace"
+import { MusicBrainzDialog } from "@/components/track-decision"
 import { PageHeader } from "@/components/app-shell"
 import { QueryError } from "@/components/query-error"
 import { Badge } from "@/components/ui/badge"
@@ -11,7 +15,7 @@ import { Button } from "@/components/ui/button"
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
-import { api, type AlbumTarget } from "@/lib/api"
+import { api } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
 function AlbumCard({ album, onOpen }: { album: AlbumSummary; onOpen: () => void }) {
@@ -138,16 +142,31 @@ export default function AlbumsPage() {
   const [view, setView] = useState<View>("groups")
   const [q, setQ] = useState("")
   const [picked, setPicked] = useState<ClusterSummary | null>(null)
-  const [dialog, setDialog] = useState<AlbumTarget | null>(null)
+  const [mbOpen, setMbOpen] = useState(false)
   const [open, setOpen] = useState<AlbumSummary | null>(null)
   const list = (data ?? []).filter((a) => view === "all" || a.toApprove > 0)
   const waiting = (data ?? []).filter((a) => a.toApprove > 0).length
   const clusters = clusterQuery.data ?? []
   const pickedKey = picked ? clusterKey(picked) : null
+  const isAlbum = picked?.kind === "album"
+  const isSet = picked?.kind === "set"
   const refresh = () => {
     void refetch()
     void clusterQuery.refetch()
   }
+  /** Album groups still waiting on a person, in the list's order. */
+  const albumsWaiting = clusters.filter((c) => c.kind === "album" && c.toApprove > 0)
+  /** The next album needing a look, wrapping to the first. */
+  const nextAlbum = () => {
+    if (!albumsWaiting.length) return toast("Every album is done")
+    const at = picked ? albumsWaiting.findIndex((c) => clusterKey(c) === clusterKey(picked)) : -1
+    setPicked(albumsWaiting[(at + 1) % albumsWaiting.length])
+  }
+  const fingerprints = useMutation({
+    mutationFn: (ids: number[]) => api.acoustidSubmit({ ids }),
+    onSuccess: () => toast.success("Sending fingerprints to AcoustID"),
+    onError: (e) => toast.error(e.message),
+  })
 
   return (
     <div className="space-y-4">
@@ -170,6 +189,31 @@ export default function AlbumsPage() {
       />
       {error && <QueryError error={error} onRetry={() => void refetch()} />}
       {view === "groups" && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" render={<Link to="/libraries" />}>
+            <HugeiconsIcon icon={Add01Icon} strokeWidth={2} data-icon="inline-start" />
+            Add folder
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => void clusterQuery.refetch()}>
+            <HugeiconsIcon icon={RefreshIcon} strokeWidth={2} data-icon="inline-start" />
+            Regroup
+          </Button>
+          <Button size="sm" onClick={nextAlbum}>
+            <HugeiconsIcon icon={Album02Icon} strokeWidth={2} data-icon="inline-start" />
+            Next album
+          </Button>
+          <Button variant="outline" size="sm" disabled={!isAlbum} onClick={() => setMbOpen(true)}>
+            <HugeiconsIcon icon={LinkSquare02Icon} strokeWidth={2} data-icon="inline-start" />
+            Add to MusicBrainz
+          </Button>
+          <Button variant="outline" size="sm" disabled={fingerprints.isPending || !(isAlbum || isSet)} onClick={() => fingerprints.mutate(picked!.trackIds)}>
+            <HugeiconsIcon icon={FingerPrintIcon} strokeWidth={2} data-icon="inline-start" />
+            Send fingerprints
+          </Button>
+          <span className="text-muted-foreground ml-auto text-xs">Nothing is saved until you press Save album.</span>
+        </div>
+      )}
+      {view === "groups" && (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
           <div className="min-w-0 space-y-3">
             <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search groups" aria-label="Search groups" />
@@ -180,7 +224,9 @@ export default function AlbumsPage() {
             ))}
           </div>
           <div className="min-w-0">
-            {picked ? (
+            {isAlbum ? (
+              <AlbumWorkspace key={clusterKey(picked)} target={{ ids: picked.trackIds }} onSaved={refresh} />
+            ) : picked ? (
               <div className="bg-card space-y-2 rounded-2xl border p-3">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Badge variant="outline">{picked.tracks} tracks</Badge>
@@ -193,15 +239,10 @@ export default function AlbumsPage() {
                 </div>
                 {picked.kind === "unknown" ? (
                   <p className="text-muted-foreground text-sm">JARVIS will look these up one by one.</p>
-                ) : picked.kind === "set" ? (
+                ) : (
                   <p className="text-muted-foreground text-sm">
                     A set, clash or tape: kept as its own recording, never put on an album.
                   </p>
-                ) : (
-                  <Button onClick={() => setDialog({ ids: picked.trackIds })}>
-                    <HugeiconsIcon icon={Album02Icon} strokeWidth={2} data-icon="inline-start" />
-                    Look up this album
-                  </Button>
                 )}
               </div>
             ) : (
@@ -253,17 +294,8 @@ export default function AlbumsPage() {
           target={{ libraryId: open.libraryId, folder: open.folder }}
         />
       )}
-      {dialog && (
-        <AlbumDialog
-          open
-          onOpenChange={(o) => {
-            if (!o) {
-              setDialog(null)
-              refresh()
-            }
-          }}
-          target={dialog}
-        />
+      {mbOpen && isAlbum && (
+        <MusicBrainzDialog open onOpenChange={setMbOpen} selection={{ ids: picked.trackIds }} count={picked.tracks} onDone={refresh} />
       )}
     </div>
   )
