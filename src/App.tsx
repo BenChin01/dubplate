@@ -1,7 +1,7 @@
 import { HugeiconsIcon } from "@hugeicons/react"
 import { Alert02Icon } from "@hugeicons/core-free-icons"
 import { Component, lazy, Suspense, useEffect, useLayoutEffect, ViewTransition, type ReactNode } from "react"
-import { Route, Routes, useLocation } from "react-router"
+import { Navigate, Route, Routes, useLocation } from "react-router"
 import { AppShell } from "@/components/app-shell"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -120,7 +120,8 @@ export default function App() {
           <ViewTransition key={location.pathname} enter="page-enter" exit="page-exit" default="none">
             <div>
               <Routes location={location}>
-                <Route path="/" element={<DashboardPage />} />
+                <Route path="/" element={<Navigate to="/albums" replace />} />
+                <Route path="/dashboard" element={<DashboardPage />} />
                 <Route path="/libraries" element={<LibrariesPage />} />
                 <Route path="/tracks" element={<TracksPage />} />
                 <Route path="/review" element={<ReviewPage />} />

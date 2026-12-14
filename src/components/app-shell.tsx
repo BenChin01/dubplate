@@ -58,12 +58,12 @@ import { useLive } from "@/lib/events"
 import { cn } from "@/lib/utils"
 
 export const NAV = [
-  { to: "/", label: "Dashboard", icon: DashboardSquare01Icon, group: "Selector" },
+  { to: "/albums", label: "Albums", icon: Album02Icon, group: "Selector" },
+  { to: "/dashboard", label: "Dashboard", icon: DashboardSquare01Icon, group: "Selector" },
   { to: "/libraries", label: "Libraries", icon: FolderLibraryIcon, group: "Selector" },
   { to: "/upload", label: "Upload", icon: CloudUploadIcon, group: "Selector" },
   { to: "/tracks", label: "Tracks", icon: MusicNote03Icon, group: "Selector", badge: "pending" as const },
   { to: "/review", label: "Review", icon: CheckListIcon, group: "Selector", badge: "review" as const },
-  { to: "/albums", label: "Albums", icon: Album02Icon, group: "Selector" },
   { to: "/execute", label: "Cut & Tag", icon: Scissor01Icon, group: "Selector", badge: "approved" as const },
   { to: "/organise", label: "Organise", icon: FolderTreeIcon, group: "Selector" },
   { to: "/crates", label: "Crates", icon: Vynil02Icon, group: "Selector" },
