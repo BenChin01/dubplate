@@ -787,6 +787,22 @@ export interface AlbumSummary {
   cover: { trackId: number; which: "current" | "found"; hash: string } | null
 }
 
+/** A group of a library's files, by what their own tags say (see server/core/clusters.ts). */
+export interface ClusterSummary {
+  libraryId: number
+  library: string
+  /** what the group is keyed by: "album:<artist>|<album>", "set:<folder>", "unknown" */
+  key: string
+  kind: "album" | "set" | "unknown"
+  artist: string | null
+  album: string | null
+  tracks: number
+  trackIds: number[]
+  toApprove: number
+  approved: number
+  done: number
+}
+
 /** The metadata a track will be renamed/tagged to. */
 export interface FinalMeta {
   artists: string[]

@@ -1,0 +1,44 @@
+// Clusters: the groups a library's files make from their own tags, before anything
+// is looked up online (the grouping itself lives in server/core/clusters.ts - a
+// folder isn't an album). Here each library is asked what its files cluster into,
+// and how many of each group's tracks are still to approve, cut or left as-is.
+
+import type { ClusterSummary, TrackStatus } from "../shared/types"
+import { clusterTracks, type ClusterInput } from "./core/clusters"
+import { getDb, parseJson } from "./db"
+import { listLibraries } from "./repo"
+
+/** What a file says about itself; nothing else is read. */
+type Row = { id: number; library_id: number; rel_dir: string; filename: string; duration: number | null; status: TrackStatus; tags_json: string | null }
+
+export function listClusters(): ClusterSummary[] {
+  const rows = getDb()
+    .prepare(`SELECT id, library_id, rel_dir, filename, duration, status, tags_json FROM tracks WHERE missing = 0 AND aside_json IS NULL`)
+    .all() as Row[]
+  const libraries = new Map(listLibraries().map((l) => [l.id, l.name]))
+  const inputs = new Map<number, ClusterInput[]>()
+  const statuses = new Map<number, TrackStatus>()
+  for (const r of rows) {
+    const tags = parseJson<{ artist?: string; albumArtist?: string; album?: string; title?: string }>(r.tags_json, {})
+    const list = inputs.get(r.library_id) ?? []
+    list.push({ id: r.id, relDir: r.rel_dir, fileName: r.filename, duration: r.duration, tags: { artist: tags.artist, albumArtist: tags.albumArtist, album: tags.album, title: tags.title } })
+    inputs.set(r.library_id, list)
+    statuses.set(r.id, r.status)
+  }
+  const out: ClusterSummary[] = []
+  for (const libraryId of [...inputs.keys()].sort((a, b) => a - b)) {
+    const library = libraries.get(libraryId) ?? ""
+    for (const c of clusterTracks(inputs.get(libraryId)!)) {
+      // The same counting the Albums page does.
+      const counts = { toApprove: 0, approved: 0, done: 0 }
+      for (const id of c.trackIds) {
+        const status = statuses.get(id)
+        if (status === "approved") counts.approved++
+        else if (status === "done") counts.done++
+        else if (status !== "rejected") counts.toApprove++
+      }
+      out.push({ libraryId, library, key: c.key, kind: c.kind, artist: c.artist, album: c.album, tracks: c.trackIds.length, trackIds: c.trackIds, ...counts })
+    }
+  }
+  return out
+}
