@@ -8,7 +8,7 @@ import { compress } from "hono/compress"
 import { deleteCookie, getCookie, setCookie } from "hono/cookie"
 import { stream, streamSSE } from "hono/streaming"
 import { parseKey } from "../shared/keys"
-import type { ApiToken, DjFormat, FinalMeta, Library, MediaServerConfig, PathMapping, ScraperDefinition, ServerEvent, Settings, Track, TrackStatus } from "../shared/types"
+import type { ApiToken, DjFormat, FinalMeta, Library, MediaServerConfig, PathMapping, PlanItem, ScraperDefinition, ServerEvent, Settings, Track, TrackStatus } from "../shared/types"
 import { LOG_AREAS, LOG_LEVELS, TRACK_STATUSES } from "../shared/types"
 import { activeProvider, interpretTrack } from "./ai/interpreter"
 import { listModels, testProvider } from "./ai/providers"
@@ -38,6 +38,7 @@ import { normArtist } from "./core/normalize"
 import { plainText } from "./core/plain-text"
 import { checkFields } from "../shared/fields"
 import { buildPlan, executePlan, metaFor, proposedFilename, rewind } from "./executor"
+import { samePlan } from "./plan-check"
 import { activeJobs, cancelJob, emit, enqueueJob, listJobs, log, recentLogEvents, subscribe } from "./jobs"
 import { clearLogs, errorDetail, errorText, logOptions, logSummary, logText, queryLogs, type LogFilter } from "./logs"
 import { isBackup, makeBackup, restoreBackup } from "./backup"
@@ -967,12 +968,15 @@ export function createApp() {
   })
 
   app.post("/api/execute", async (c) => {
-    const body = await c.req.json<Selection & { dryRun?: boolean }>()
+    const body = await c.req.json<Selection & { dryRun?: boolean; expectPlan?: PlanItem[] }>()
     const s = settingsNow()
     const dryRun = !!body.dryRun
     if (s.safety.readOnly && !dryRun) return c.json({ error: "Read-only mode is on. Turn it off in Settings → Safety to write files." }, 409)
     const ids = resolveIds(body, { status: ["approved"] })
     const plan = buildPlan(repo.getTracks(ids), s)
+    // The watchdog: a browser that sent what it showed only gets that written, nothing more.
+    const seen = body.expectPlan
+    if (seen && !dryRun && !samePlan(plan, seen)) return c.json({ error: "What would be written has changed since you looked - check it again." }, 409)
     const runnable = plan.filter((p) => !p.blocked).length
     if (!runnable) return c.json({ error: "Nothing runnable in this plan" }, 400)
     return c.json(
@@ -980,7 +984,10 @@ export function createApp() {
         const settings = settingsNow()
         // Lyrics for readings edited since they were looked up, so what's written fits.
         const looked = await topUpLyrics(repo.getTracks(ids), settings, ctx)
-        const batchId = await executePlan(looked ? buildPlan(repo.getTracks(ids), settings) : plan, settings, { dryRun }, ctx)
+        const rebuilt = looked ? buildPlan(repo.getTracks(ids), settings) : plan
+        // Words found while the job ran: there would be more to write than the owner saw, so stop.
+        if (seen && !dryRun && !samePlan(rebuilt, seen)) throw new Error("What would be written changed (lyrics were found) - check it again.")
+        const batchId = await executePlan(rebuilt, settings, { dryRun }, ctx)
         ctx.log("success", `${dryRun ? "Dry run" : "Batch"} ${batchId.slice(0, 8)} complete - ${ctx.job.done} ok, ${ctx.job.failed} failed`)
       })
     )

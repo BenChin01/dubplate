@@ -408,7 +408,8 @@ export const api = {
   process: (s: Selection | null, opts: { interpret?: boolean; scour?: boolean; force?: boolean; rescour?: boolean }) => post<Job>("/api/process", { ...(s ? sel(s) : {}), ...opts }),
   rescore: (s?: Selection) => post<Job>("/api/rescore", s ? sel(s) : {}),
   plan: (s?: Selection) => post<PlanItem[]>("/api/plan", s ? sel(s) : {}),
-  execute: (s: Selection, dryRun: boolean) => post<Job>("/api/execute", { ...sel(s), dryRun }),
+  /** `expectPlan` is what the owner has just looked at: the server writes exactly that, or turns it away. */
+  execute: (s: Selection, dryRun: boolean, expectPlan?: PlanItem[]) => post<Job>("/api/execute", { ...sel(s), dryRun, ...(expectPlan ? { expectPlan } : {}) }),
   batches: () => get<OperationBatch[]>("/api/operations/batches"),
   operations: (batchId: string) => get<Operation[]>(`/api/operations?batchId=${encodeURIComponent(batchId)}`),
   rewind: (body: { batchId?: string; opIds?: number[] }) => post<Job>("/api/rewind", body),

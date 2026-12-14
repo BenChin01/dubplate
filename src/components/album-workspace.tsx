@@ -143,13 +143,26 @@ export function AlbumWorkspace({ target, onSaved, onSelectTrack, compact }: { ta
 
   /** Write exactly what the plan says, and only the files Dubplate isn't holding back. */
   const write = useMutation({
-    mutationFn: (ids: number[]) => api.execute({ ids }, false),
+    // The plan on screen goes along, so the server writes that - and nothing it has since changed.
+    mutationFn: (shown: PlanItem[]) => {
+      const runnable = shown.filter((i) => !i.blocked)
+      return api.execute({ ids: runnable.map((i) => i.trackId) }, false, runnable)
+    },
     onSuccess: () => {
       toast.success("Written to the files")
       setPlan(null)
       onSaved?.()
     },
-    onError: (e) => toast.error(e.message),
+    onError: async (e) => {
+      if (!/changed/i.test(e.message)) return toast.error(e.message)
+      // What would be written has moved on: put the owner in front of the new list rather than write anything.
+      try {
+        setPlan(await api.plan({ ids: placedIds }))
+      } catch {
+        // The new plan couldn't be read; leave what's on screen for them to look at again.
+      }
+      toast.error("It changed since you looked - here is the new list. Check it and press Write again.")
+    },
   })
 
   const busy = apply.isPending || writing || write.isPending
@@ -260,11 +273,7 @@ export function AlbumWorkspace({ target, onSaved, onSelectTrack, compact }: { ta
                 <button className="btn" onClick={() => setPlan(null)}>
                   Not now
                 </button>
-                <button
-                  className="btn g"
-                  onClick={() => write.mutate(plan.filter((i) => !i.blocked).map((i) => i.trackId))}
-                  disabled={busy}
-                >
+                <button className="btn g" onClick={() => write.mutate(plan)} disabled={busy}>
                   ✍ Write these changes
                 </button>
               </div>
