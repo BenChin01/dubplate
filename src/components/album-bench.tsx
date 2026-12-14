@@ -12,7 +12,7 @@ import { Link } from "react-router"
 import { toast } from "sonner"
 import type { AlbumProposal, ClusterSummary } from "@shared/types"
 import { AlbumWorkspace } from "@/components/album-workspace"
-import { TagCompare } from "@/components/tag-compare"
+import { TagCompare, type AlbumFields } from "@/components/tag-compare"
 import { MusicBrainzDialog } from "@/components/track-decision"
 import { api } from "@/lib/api"
 import { cn } from "@/lib/utils"
@@ -77,6 +77,32 @@ function wholeRelease(p: AlbumProposal | null): boolean {
   const total = p.release.tracks.length
   const placed = p.matches.filter((m) => m.index !== null)
   return total > 0 && placed.length === p.tracks.length && new Set(placed.map((m) => m.index)).size === total
+}
+
+/** The number the release gives one of the selected files: "3", or "2-3" when it sits on the second disc. */
+function releaseTrackNumber(proposal: AlbumProposal, trackId: number | null): string | undefined {
+  if (trackId === null || !proposal.release) return undefined
+  const index = proposal.matches.find((m) => m.trackId === trackId)?.index
+  if (index === null || index === undefined) return undefined
+  const rt = proposal.release.tracks[index]
+  if (!rt) return undefined
+  const onDisc = rt.disc && rt.disc > 1 ? `${rt.disc}-` : ""
+  const at = typeof rt.number === "string" ? rt.number.trim() : ""
+  return `${onDisc}${at}` || undefined
+}
+
+/** What the bench can tell TagCompare about the album the selected track sits on: the proposal's
+ * fields, and the track number the release gives that one file. */
+function selectedAlbumFields(proposal: AlbumProposal | null, trackId: number | null): AlbumFields | null {
+  if (!proposal) return null
+  const fields = proposal.fields
+  return {
+    title: fields?.title,
+    albumArtist: fields?.albumArtist,
+    year: fields?.year ? Number(fields.year) : undefined,
+    label: fields?.label,
+    trackNumber: releaseTrackNumber(proposal, trackId),
+  }
 }
 
 /** What the pills say about one album's proposal: nothing looked up yet, searching, whole, or short. */
@@ -267,6 +293,8 @@ export function AlbumBench() {
   const rows = albumClusters.map((c, i) => ({ cluster: c, proposal: proposals[i]?.data ?? null, searching: searching === clusterKey(c) }))
   const pickedRow = rows.find((r) => clusterKey(r.cluster) === pickedKey) ?? null
   const ready = pickedRow ? wholeRelease(pickedRow.proposal) : false
+  /** what TagCompare falls back on for the selected track: the album it sits on */
+  const album = selectedAlbumFields(pickedRow?.proposal ?? null, trackId)
   const fingerprints = useMutation({
     mutationFn: (ids: number[]) => api.acoustidSubmit({ ids }),
     onSuccess: () => toast.success("Sending fingerprints to AcoustID"),
@@ -422,13 +450,13 @@ export function AlbumBench() {
                 }}
                 panelRef={panelRef}
               >
-                <AlbumWorkspace key={clusterKey(r.cluster)} target={{ ids: r.cluster.trackIds }} onSaved={refresh} onSelectTrack={setTrackId} />
+                <AlbumWorkspace key={clusterKey(r.cluster)} target={{ ids: r.cluster.trackIds }} onSaved={refresh} onSelectTrack={setTrackId} compact />
               </AlbumRow>
             ))
           )}
         </div>
       </div>
-      <TagCompare trackId={trackId} albumArtwork={pickedRow?.proposal?.artwork[0] ?? null} />
+      <TagCompare trackId={trackId} album={album} albumArtwork={pickedRow?.proposal?.artwork[0] ?? null} />
       {mbOpen && pickedAlbum && (
         <MusicBrainzDialog
           open

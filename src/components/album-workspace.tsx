@@ -45,7 +45,7 @@ function qualityOf(t: Track | undefined): { pct: number; note: string; red: bool
  * One album, inline: the release's tracklist, the files that are on it, and the
  * files that stay where they are. Save approves the album, then writes the tags.
  */
-export function AlbumWorkspace({ target, onSaved, onSelectTrack }: { target: { ids: number[] }; onSaved?: () => void; onSelectTrack?: (trackId: number) => void }) {
+export function AlbumWorkspace({ target, onSaved, onSelectTrack, compact }: { target: { ids: number[] }; onSaved?: () => void; onSelectTrack?: (trackId: number) => void; compact?: boolean }) {
   const qc = useQueryClient()
   const [edits, setEdits] = useState<Partial<Fields>>({})
   const [picks] = useState<Record<number, number | null>>({})
@@ -132,24 +132,26 @@ export function AlbumWorkspace({ target, onSaved, onSelectTrack }: { target: { i
       {!p && !error && <Skeleton className="h-72 w-full" />}
       {p && (
         <>
-          <div className="alb sel">
-            <div className="cov">{artwork ? <img src={api.albumCoverUrl(artwork)} alt={`Cover of ${fields.title}`} /> : null}</div>
-            <div className="min-w-0 flex-1">
-              <div className="t">
-                {fields.title || "(untitled)"}
-                {release && <span className="pill wait">{placed} of {release.tracks.length} tracks</span>}
-                {release && complete && <span className="pill ok">Complete</span>}
-              </div>
-              <div className="s">
-                {line ? `${line} · ` : ""}
-                {release && (
-                  <a href={release.url} target="_blank" rel="noreferrer noopener">
-                    {release.source === "musicbrainz" ? "MusicBrainz" : "Discogs"}
-                  </a>
-                )}
+          {!compact && (
+            <div className="alb sel">
+              <div className="cov">{artwork ? <img src={api.albumCoverUrl(artwork)} alt={`Cover of ${fields.title}`} /> : null}</div>
+              <div className="min-w-0 flex-1">
+                <div className="t">
+                  {fields.title || "(untitled)"}
+                  {release && <span className="pill wait">{placed} of {release.tracks.length} tracks</span>}
+                  {release && complete && <span className="pill ok">Complete</span>}
+                </div>
+                <div className="s">
+                  {line ? `${line} · ` : ""}
+                  {release && (
+                    <a href={release.url} target="_blank" rel="noreferrer noopener">
+                      {release.source === "musicbrainz" ? "MusicBrainz" : "Discogs"}
+                    </a>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
+          )}
 
           {release ? (
             <div>

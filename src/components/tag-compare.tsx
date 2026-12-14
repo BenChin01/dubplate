@@ -5,6 +5,9 @@ import { useQuery } from "@tanstack/react-query"
 import type { Track } from "@shared/types"
 import { api } from "@/lib/api"
 
+/** What the album a track sits on says about it - the fallback for a track that has nothing of its own. */
+export type AlbumFields = { title?: string; albumArtist?: string; year?: number; label?: string; trackNumber?: string }
+
 const DASH = "—"
 
 /** Nothing there means a long dash, so the table keeps its shape. */
@@ -59,7 +62,7 @@ function Cover({ src, label }: { src: string | null; label: string }) {
 }
 
 /** The track the owner picked in the album: its tags as they are, and as they will become. */
-export function TagCompare({ trackId, albumArtwork }: { trackId: number | null; albumArtwork?: string | null }) {
+export function TagCompare({ trackId, album, albumArtwork }: { trackId: number | null; album?: AlbumFields | null; albumArtwork?: string | null }) {
   const trackQuery = useQuery({ queryKey: ["track", trackId], queryFn: () => api.track(trackId!), enabled: trackId !== null })
   const t = trackQuery.data ?? null
   const next = t ? (t.final ?? t.decision) : null
@@ -71,6 +74,14 @@ export function TagCompare({ trackId, albumArtwork }: { trackId: number | null; 
   const jarvis: string[] = []
   if (t && t.confidence !== null && t.confidence !== undefined) jarvis.push(`${Math.round(t.confidence)}% confidence`)
   if (t?.decision?.versionCheck?.durationMatch) jarvis.push("exact version ✓")
+
+  // Only where a track has nothing of its own does the album's word stand in.
+  const albumTitle = album?.title || null
+  const albumArtist = album?.albumArtist || null
+  const nextArtists = next && next.artists && next.artists.length ? list(next.artists) : albumArtist
+  const nextYear = next?.year ?? album?.year
+  const nextLabel = next?.label ?? album?.label
+  const nextTrack = album?.trackNumber ?? t?.tags.track
 
   return (
     <div className="bottom">
@@ -92,9 +103,9 @@ export function TagCompare({ trackId, albumArtwork }: { trackId: number | null; 
                   now={shown(t.original?.tags.title ?? t.tags.title ?? t.filename)}
                   next={next ? join(next.title, next.version ? `(${next.version})` : null) : DASH}
                 />
-                <Row field="Artist / Album" now={join(t.tags.artist ?? list(t.tags.artists), t.tags.album)} next={next ? join(list(next.artists), next.album) : DASH} />
+                <Row field="Artist / Album" now={join(t.tags.artist ?? list(t.tags.artists), t.tags.album)} next={next || album ? join(nextArtists, next?.album ?? albumTitle) : DASH} />
                 <Row field="Genre" now={list(t.tags.genre)} next={next ? shown(next.genre) : DASH} />
-                <Row field="Year · Label · Track" now={join(t.tags.year, t.tags.label, t.tags.track)} next={next ? join(next.year, next.label, t?.tags.track) : DASH} />
+                <Row field="Year · Label · Track" now={join(t.tags.year, t.tags.label, t.tags.track)} next={next || album ? join(nextYear, nextLabel, nextTrack) : DASH} />
                 <Row field="BPM · Key · Quality" now={join(t.tags.bpm, t.tags.key)} next={join(t.bpm ?? t.tags.bpm, t.key ?? t.tags.key, qualityText(t))} />
                 <Row field="Folder" now={t.relDir ? `/${t.relDir}/` : "/"} next={shown(t.proposedName) === DASH ? "(stays where it is)" : shown(t.proposedName)} />
               </tbody>
