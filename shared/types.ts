@@ -732,6 +732,8 @@ export interface AlbumOption {
   genre?: string
   /** how many of the tracks the sources or tags put on it */
   covers: number
+  /** a compilation, DJ mix or someone else's album or mixtape: a folder is never kept together on it alone */
+  compilation?: boolean
   sources: string[]
   /** a release the sources know it as ("musicbrainz:<id>", "discogs:<id>") */
   release?: string

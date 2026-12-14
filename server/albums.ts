@@ -16,7 +16,7 @@ import { artBytes, fetchArt, storeArt } from "./art"
 import { genreCase } from "./core/confidence"
 import { decisionToFinal } from "./core/naming"
 import { artistSimilarity, normArtist, normTitle, titleSimilarity } from "./core/normalize"
-import { releaseRank } from "./core/releases"
+import { RELEASE_ORDER, releaseRank } from "./core/releases"
 import { getDb } from "./db"
 import type { JobContext } from "./jobs"
 import { scoreAndSave } from "./pipeline"
@@ -178,6 +178,18 @@ interface OptionWork {
 
 const SOURCE_LABEL: Partial<Record<SourceId, string>> = { musicbrainz: "MusicBrainz", discogs: "Discogs", itunes: "Apple Music", spotify: "Spotify", deezer: "Deezer", bandcamp: "Bandcamp" }
 
+/** An option no release info was ever seen for: its rank is unknown, not a low one. */
+const UNKNOWN_RANK = 99
+
+/** Compilations, DJ mixes, and someone else's album or mixtape rank from here down (see releaseRank). */
+const COMPILATION_LIKE = RELEASE_ORDER.indexOf("compilation") - 0.5
+
+/**
+ * Only a compilation-like option: nobody's tags or a person's say-so put the tracks on it,
+ * it just happens to be where every song also appears (a DJ's mixtape with three of them on).
+ */
+const compilationLike = (w: OptionWork) => !w.fromTags && w.rank !== UNKNOWN_RANK && w.rank >= COMPILATION_LIKE
+
 /** The albums the tracks could be on, the one most of them are on first. */
 export function albumOptions(tracks: Track[], folder: string): { options: AlbumOption[]; covers: Map<string, Set<number>> } {
   const work = new Map<string, OptionWork>()
@@ -185,7 +197,7 @@ export function albumOptions(tracks: Track[], folder: string): { options: AlbumO
     if (!title || isPlaceholder("album", title)) return
     const key = normTitle(title)
     if (!key) return
-    const w: OptionWork = work.get(key) ?? { key, spellings: [], covers: new Set<number>(), sources: new Set<string>(), releases: new Map(), rank: 99, fromTags: false }
+    const w: OptionWork = work.get(key) ?? { key, spellings: [], covers: new Set<number>(), sources: new Set<string>(), releases: new Map(), rank: UNKNOWN_RANK, fromTags: false }
     w.spellings.push(title)
     w.covers.add(t.id)
     w.sources.add(source)
@@ -222,6 +234,8 @@ export function albumOptions(tracks: Track[], folder: string): { options: AlbumO
     .filter((w) => w.covers.size >= Math.min(2, total))
     .sort(
       (a, b) =>
+        // A folder of one artist's songs is never kept together on a compilation, whoever is on it.
+        Number(compilationLike(a)) - Number(compilationLike(b)) ||
         b.covers.size - a.covers.size ||
         Number(b.fromTags) - Number(a.fromTags) ||
         Number(b.key === folderKey) - Number(a.key === folderKey) ||
@@ -252,6 +266,7 @@ export function albumOptions(tracks: Track[], folder: string): { options: AlbumO
       ...(year ? { year } : {}),
       ...(best?.[1].info.label ? { label: best[1].info.label } : {}),
       covers: w.covers.size,
+      ...(compilationLike(w) ? { compilation: true } : {}),
       sources: [...w.sources],
       ...(best ? { release: best[0] } : {}),
     }
@@ -542,7 +557,7 @@ export async function keepAlbumsTogether(ids: number[], settings: Settings, ctx:
     const { options, covers } = albumOptions(tracks, folder)
     const top = options[0]
     // Only when most of the folder is clearly one album named by the sources or the files.
-    if (!top || top.key.startsWith("folder:") || top.covers < Math.max(2, Math.ceil(tracks.length * 0.6))) continue
+    if (!top || top.compilation || top.key.startsWith("folder:") || top.covers < Math.max(2, Math.ceil(tracks.length * 0.6))) continue
     try {
       const proposal = await proposeAlbum(groupIds, settings, { option: top.key, signal: ctx.signal })
       // The tracks on it, and those with no album of their own; not ones clearly on another album.
