@@ -126,17 +126,26 @@ const canonicalOf = (rule: GenreRule, from: string): CanonicalGenre => ({ genre:
 /**
  * The one canonical genre for a track, or null (switched off, or nothing in
  * the list fits - it then needs a person to pick one). Your own choice wins,
- * then a series or kind named in the title (Daily Duppy, instrumentals), then
- * what the agreeing sources say, then the artist's genres on MusicBrainz or
+ * then the folder the file already sits in (the collection is sorted into
+ * folders named after the genres: ".../Albums/UK/UK Grime/Wiley/…"), then a
+ * series or kind named in the title (Daily Duppy, instrumentals), then what
+ * the agreeing sources say, then the artist's genres on MusicBrainz or
  * Last.fm, then the genre tag the file came with. Never the AI's guess.
  */
-export function canonicalGenre(t: Pick<Track, "final" | "ai" | "tags" | "escalation"> & { filename?: string; original?: Track["original"] }, d: Decision | null, settings: Settings): CanonicalGenre | null {
+export function canonicalGenre(t: Pick<Track, "final" | "ai" | "tags" | "escalation"> & { filename?: string; original?: Track["original"]; relDir?: string }, d: Decision | null, settings: Settings): CanonicalGenre | null {
   const cg = settings.canonicalGenres
   if (!cg.enabled || !cg.rules.length) return null
   const region = regionOf(t, d)
   const exact = (g: string | undefined) => (g ? cg.rules.find((r) => norm(r.genre) === norm(g) || (!!r.folder && norm(r.folder) === norm(g))) : undefined)
   const mine = exact(t.final?.genre)
   if (mine) return canonicalOf(mine, "your choice")
+  // His folders are the genre list: a song in ".../UK/UK Grime/…" is UK Grime whatever the sources say.
+  // Nearest the file first, exact folder names only, so "Needs Organising" falls through to the steps below.
+  for (const part of (t.relDir ?? "").split(/[/\\]+/).reverse()) {
+    // Only a rule's genre name counts here, never its `folder` field: a mixed folder like "House Genres" names no one genre.
+    const inFolder = part ? cg.rules.find((r) => norm(r.genre) === norm(part)) : undefined
+    if (inFolder) return canonicalOf(inFolder, `your folder ("${part}")`)
+  }
   const ai = t.escalation?.ai ?? t.ai
   const texts = [t.final?.title, t.final?.version, t.final?.album, d?.title, d?.version, d?.album, ai?.title, ai?.version, ai?.album, ai?.event, t.tags.title, t.tags.album, t.filename?.replace(/\.\w+$/, "")].filter(
     (x): x is string => !!x
