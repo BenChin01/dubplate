@@ -1,7 +1,7 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { toast } from "sonner"
-import type { AlbumProposal, Track } from "@shared/types"
+import type { AlbumProposal, PlanItem, Track } from "@shared/types"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -28,6 +28,18 @@ function formatName(t: Track): string {
   return (codec || ext).toUpperCase()
 }
 
+/** A planned value as text: lists joined with ", ", nothing as a long dash. */
+function textOf(value: unknown): string {
+  if (Array.isArray(value)) return value.length ? value.map((v) => String(v)).join(", ") : "—"
+  if (value === null || value === undefined || value === "") return "—"
+  return String(value)
+}
+
+/** A file's home as the plan writes it: "folder/name", or just the name at a library's top level. */
+function where(dir: string, name: string): string {
+  return dir ? `${dir}/${name}` : name
+}
+
 /** The quality bar's width, whether it goes red, and the "format · BPM" note beside it. */
 function qualityOf(t: Track | undefined): { pct: number; note: string; red: boolean } {
   if (!t) return { pct: 0, note: "", red: false }
@@ -51,7 +63,11 @@ export function AlbumWorkspace({ target, onSaved, onSelectTrack, compact }: { ta
   const [picks] = useState<Record<number, number | null>>({})
   const [writing, setWriting] = useState(false)
   const [selected, setSelected] = useState<number | null>(null)
+  /** what Dubplate would write, once approved: nothing touches a file until the owner has seen it */
+  const [plan, setPlan] = useState<PlanItem[] | null>(null)
   const key = JSON.stringify(target)
+  // A different album: last album's plan is not this album's.
+  useEffect(() => setPlan(null), [key])
   const { data: p, isFetching, error } = useQuery({
     queryKey: ["album-proposal", key],
     queryFn: () => api.albumPropose(target, {}),
@@ -112,19 +128,31 @@ export function AlbumWorkspace({ target, onSaved, onSelectTrack, compact }: { ta
       })
       for (const queryKey of [["clusters"], ["albums"], ["track"], ["album-proposal", key]]) void qc.invalidateQueries({ queryKey })
       if (!approve) return
+      // Only the approval happened. Read the plan next and show it: writing is the owner's call.
       setWriting(true)
       void api
-        .execute({ ids: placedIds }, false)
-        .then(() => onSaved?.())
+        .plan({ ids: placedIds })
+        .then(setPlan)
         .catch((e: unknown) => {
-          toast.error(e instanceof Error ? e.message : "Could not write the tags")
+          toast.error(e instanceof Error ? e.message : "Could not read the plan")
         })
         .finally(() => setWriting(false))
     },
     onError: (e) => toast.error(e.message),
   })
 
-  const busy = apply.isPending || writing
+  /** Write exactly what the plan says, and only the files Dubplate isn't holding back. */
+  const write = useMutation({
+    mutationFn: (ids: number[]) => api.execute({ ids }, false),
+    onSuccess: () => {
+      toast.success("Written to the files")
+      setPlan(null)
+      onSaved?.()
+    },
+    onError: (e) => toast.error(e.message),
+  })
+
+  const busy = apply.isPending || writing || write.isPending
 
   return (
     <section className={cn(isFetching && "opacity-60")}>
@@ -204,6 +232,42 @@ export function AlbumWorkspace({ target, onSaved, onSelectTrack, compact }: { ta
                   </li>
                 ))}
               </ul>
+            </div>
+          )}
+
+          {plan && (
+            <div className="plan">
+              <div className="h">Exactly what will be written</div>
+              {plan.length === 0 && <p className="s py-1">Nothing to write.</p>}
+              {plan.map((item) => (
+                <div key={item.trackId} className={cn("s py-1", item.blocked && "bad")}>
+                  <div>{item.fromName}</div>
+                  {item.rename && (
+                    <div>
+                      📁 {where(item.fromDir, item.fromName)} → {where(item.toDir, item.toName)}
+                    </div>
+                  )}
+                  {item.tagChanges.map((c, i) => (
+                    <div key={`${String(c.field)}-${i}`}>
+                      {c.field}: {textOf(c.before)} → {textOf(c.after)}
+                    </div>
+                  ))}
+                  {item.art && !item.art.waiting && <div>cover: new picture</div>}
+                  {item.blocked && <div>{[...item.issues, "won't be written"].join(" · ")}</div>}
+                </div>
+              ))}
+              <div className="ws-actions">
+                <button className="btn" onClick={() => setPlan(null)}>
+                  Not now
+                </button>
+                <button
+                  className="btn g"
+                  onClick={() => write.mutate(plan.filter((i) => !i.blocked).map((i) => i.trackId))}
+                  disabled={busy}
+                >
+                  ✍ Write these changes
+                </button>
+              </div>
             </div>
           )}
 

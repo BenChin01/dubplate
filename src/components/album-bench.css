@@ -37,3 +37,6 @@
 /* the compare panel: its table scrolls inside its own half, and an empty cover box reads as empty */
 .bench .bottom>div:first-child{overflow:auto}
 .bench .cov.empty{background:#1a1411;border:1px dashed #3a2e25}
+/* the plan: exactly what will be written, agreed before anything is written; blocked files in red */
+.bench .plan{margin:8px 12px;padding:8px;border:1px solid #3a2e25;border-radius:8px;background:#17120f}
+.bench .plan .bad{color:#ff7b7b}

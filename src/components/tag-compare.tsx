@@ -107,7 +107,7 @@ export function TagCompare({ trackId, album, albumArtwork }: { trackId: number |
                 <Row field="Genre" now={list(t.tags.genre)} next={next ? shown(next.genre) : DASH} />
                 <Row field="Year · Label · Track" now={join(t.tags.year, t.tags.label, t.tags.track)} next={next || album ? join(nextYear, nextLabel, nextTrack) : DASH} />
                 <Row field="BPM · Key · Quality" now={join(t.tags.bpm, t.tags.key)} next={join(t.bpm ?? t.tags.bpm, t.key ?? t.tags.key, qualityText(t))} />
-                <Row field="Folder" now={t.relDir ? `/${t.relDir}/` : "/"} next={shown(t.proposedName) === DASH ? "(stays where it is)" : shown(t.proposedName)} />
+                <Row field="Folder" now={t.relDir ? `/${t.relDir}/` : "/"} next={t.proposedName ? shown(t.proposedName) : "shown before writing"} />
               </tbody>
             </table>
             {jarvis.length > 0 && <div className="jv">🧠 JARVIS: {jarvis.join(" · ")}</div>}
