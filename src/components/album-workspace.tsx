@@ -1,11 +1,8 @@
-import { HugeiconsIcon } from "@hugeicons/react"
-import { Tick02Icon } from "@hugeicons/core-free-icons"
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { toast } from "sonner"
-import type { AlbumProposal } from "@shared/types"
+import type { AlbumProposal, Track } from "@shared/types"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { api } from "@/lib/api"
@@ -22,15 +19,38 @@ function clock(seconds?: number | null): string | null {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`
 }
 
+/** What the format column calls the file: "FLAC", "MP3 320", "MP3 192"… */
+function formatName(t: Track): string {
+  const codec = t.codec?.toLowerCase() ?? ""
+  const ext = t.ext.toLowerCase()
+  if (codec === "flac" || ext === "flac") return "FLAC"
+  if (codec === "mp3" || ext === "mp3") return (t.bitrate ?? 0) >= 300000 ? "MP3 320" : `MP3 ${Math.round((t.bitrate ?? 0) / 1000)}`
+  return (codec || ext).toUpperCase()
+}
+
+/** The quality bar's width, whether it goes red, and the "format · BPM" note beside it. */
+function qualityOf(t: Track | undefined): { pct: number; note: string; red: boolean } {
+  if (!t) return { pct: 0, note: "", red: false }
+  const q = t.analysis?.quality ?? null
+  const suspect = q?.verdict === "suspect"
+  const lossless = [t.codec, t.ext].some((v) => !!v && /^(flac|wav|alac)$/i.test(v))
+  const fmt = formatName(t)
+  const bpm = t.analysis?.bpm ?? t.bpm
+  if (suspect) return { pct: 30, note: `${fmt} ✗${q?.likely ? ` really ${q.likely}` : ""}`, red: true }
+  const pct = lossless ? (q?.verdict === "ok" ? 100 : 85) : (t.bitrate ?? 0) >= 300000 ? 85 : 60
+  return { pct, note: `${fmt} ✓${bpm ? ` · ${Math.round(bpm)} BPM` : ""}`, red: false }
+}
+
 /**
  * One album, inline: the release's tracklist, the files that are on it, and the
  * files that stay where they are. Save approves the album, then writes the tags.
  */
-export function AlbumWorkspace({ target, onSaved }: { target: { ids: number[] }; onSaved?: () => void }) {
+export function AlbumWorkspace({ target, onSaved, onSelectTrack }: { target: { ids: number[] }; onSaved?: () => void; onSelectTrack?: (trackId: number) => void }) {
   const qc = useQueryClient()
   const [edits, setEdits] = useState<Partial<Fields>>({})
   const [picks] = useState<Record<number, number | null>>({})
   const [writing, setWriting] = useState(false)
+  const [selected, setSelected] = useState<number | null>(null)
   const key = JSON.stringify(target)
   const { data: p, isFetching, error } = useQuery({
     queryKey: ["album-proposal", key],
@@ -50,6 +70,24 @@ export function AlbumWorkspace({ target, onSaved }: { target: { ids: number[] };
   const places = new Set(p?.tracks.map((t) => matchOf(t.id)).filter((i): i is number => i !== null))
   const complete = !!release && release.tracks.length > 0 && places.size === release.tracks.length
   const setField = (k: keyof Fields, v: string) => setEdits((e) => ({ ...e, [k]: k === "year" ? (v ? Number(v) || undefined : undefined) : v }))
+  /** the album's "2004 · XL Recordings · BLP12345" line, or the album artist when no release is known */
+  const line = release ? [release.year ? String(release.year) : null, release.label || null, release.catno || null].filter(Boolean).join(" · ") : fields.albumArtist || ""
+
+  /** every placed file in full; ["track", id] is the key the rest of the app caches them under */
+  const fetched = useQueries({
+    queries: placedIds.map((id) => ({ queryKey: ["track", id], queryFn: () => api.track(id), staleTime: 60_000 })),
+  })
+  const full = new Map<number, Track>()
+  placedIds.forEach((id, i) => {
+    const t = fetched[i]?.data
+    if (t) full.set(id, t)
+  })
+  /** a row that has a file: clicking it marks it "sel" and tells whoever opened the album */
+  const clickRow = (id: number | null | undefined) => {
+    if (id === null || id === undefined) return
+    setSelected(id)
+    onSelectTrack?.(id)
+  }
 
   const apply = useMutation({
     mutationFn: (approve: boolean) =>
@@ -89,59 +127,46 @@ export function AlbumWorkspace({ target, onSaved }: { target: { ids: number[] };
   const busy = apply.isPending || writing
 
   return (
-    <section className={cn("bg-card space-y-4 rounded-2xl border p-3", isFetching && "opacity-60")}>
+    <section className={cn(isFetching && "opacity-60")}>
       {error && <p className="text-rasta-red text-sm">{error.message}</p>}
       {!p && !error && <Skeleton className="h-72 w-full" />}
       {p && (
         <>
-          <div className="flex flex-col gap-3 sm:flex-row">
-            <div className="bg-muted size-24 shrink-0 overflow-hidden rounded-xl border">
-              {artwork ? <img src={api.albumCoverUrl(artwork)} alt={`Cover of ${fields.title}`} className="size-full object-cover" /> : null}
-            </div>
-            <div className="min-w-0 flex-1 space-y-1">
-              <div className="truncate text-xl font-medium">{fields.title || "(untitled)"}</div>
-              {fields.albumArtist && <div className="text-muted-foreground truncate text-sm">{fields.albumArtist}</div>}
-              {release && (
-                <div className="text-muted-foreground truncate text-xs">
-                  {[release.year ? String(release.year) : null, release.label || null, release.catno || null].filter(Boolean).join(" · ")}
-                  {(release.year || release.label || release.catno) ? " · " : ""}
-                  <a className="underline underline-offset-2" href={release.url} target="_blank" rel="noreferrer noopener">
+          <div className="alb sel">
+            <div className="cov">{artwork ? <img src={api.albumCoverUrl(artwork)} alt={`Cover of ${fields.title}`} /> : null}</div>
+            <div className="min-w-0 flex-1">
+              <div className="t">
+                {fields.title || "(untitled)"}
+                {release && <span className="pill wait">{placed} of {release.tracks.length} tracks</span>}
+                {release && complete && <span className="pill ok">Complete</span>}
+              </div>
+              <div className="s">
+                {line ? `${line} · ` : ""}
+                {release && (
+                  <a href={release.url} target="_blank" rel="noreferrer noopener">
                     {release.source === "musicbrainz" ? "MusicBrainz" : "Discogs"}
                   </a>
-                </div>
-              )}
-              {release && (
-                <div className="flex flex-wrap gap-1.5">
-                  <Badge variant="secondary">
-                    {placed} of {release.tracks.length} tracks
-                  </Badge>
-                  {complete && (
-                    <Badge variant="outline" className="border-green-600/50 text-green-600 dark:text-green-400">
-                      Complete
-                    </Badge>
-                  )}
-                </div>
-              )}
+                )}
+              </div>
             </div>
           </div>
 
           {release ? (
-            <div className="space-y-1.5">
+            <div>
               {release.tracks.map((rt, i) => {
                 const matched = p.tracks.filter((t) => matchOf(t.id) === i)
                 const has = matched.length > 0
+                const q = qualityOf(has ? full.get(matched[0].id) : undefined)
+                const title = rt.title || "–"
+                const id = has ? matched[0].id : null
                 return (
-                  <div key={i} className={cn("flex items-start gap-2 rounded-xl border p-2 text-sm", !has && "opacity-50")}>
-                    <span className="text-muted-foreground w-12 shrink-0 font-mono text-xs">{rt.disc > 1 ? `${rt.disc}-${rt.number}` : rt.number}</span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        {has && <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} className="size-4 shrink-0 text-green-500" />}
-                        <span className="truncate">{rt.title || "–"}</span>
-                        {rt.length !== undefined && <span className="text-muted-foreground shrink-0 text-xs">{clock(rt.length)}</span>}
-                      </div>
-                      {has && <div className="text-muted-foreground truncate text-xs">{matched[0].filename}</div>}
-                      {!has && <div className="text-muted-foreground text-xs">you don't have this one</div>}
-                    </div>
+                  <div key={i} className={cn("tr", !has && "miss", has && selected === id && "sel")} data-track={id ?? undefined} onClick={has ? () => clickRow(id) : undefined}>
+                    <span>{has ? "✔" : "♪"}</span>
+                    <span>{rt.disc > 1 ? `${rt.disc}-${rt.number}` : rt.number}</span>
+                    <span>{has ? title : `${title} — not in your files`}</span>
+                    <span>{clock(rt.length) ?? ""}</span>
+                    <span>{q.pct ? <div className="bar" style={{ width: `${q.pct}%`, background: q.red ? "#d62f2f" : undefined }} /> : null}</span>
+                    <span className="s">{q.note}</span>
                   </div>
                 )
               })}
@@ -181,29 +206,31 @@ export function AlbumWorkspace({ target, onSaved }: { target: { ids: number[] };
           )}
 
           {release && unplaced.length > 0 && (
-            <div className="space-y-1.5">
-              <div className="text-muted-foreground text-xs">Not on this album</div>
-              <ul className="space-y-1">
-                {unplaced.map((t) => (
-                  <li key={t.id} className="flex items-center gap-2 text-sm">
-                    <span className="min-w-0 flex-1 truncate" title={t.filename}>
-                      {t.filename}
-                    </span>
-                    {VERSION_RE.test(t.title) && <Badge variant="outline">version</Badge>}
-                    <span className="text-muted-foreground truncate text-xs">stays where it is - never put on this album</span>
-                  </li>
-                ))}
-              </ul>
+            <div>
+              <div className="h">Not on this album</div>
+              {unplaced.map((t) => (
+                <div key={t.id} className={cn("tr", selected === t.id && "sel")} data-track={t.id} onClick={() => clickRow(t.id)}>
+                  <span>⚠</span>
+                  <span />
+                  <span title={t.filename}>
+                    {t.title || "–"}
+                    {VERSION_RE.test(t.title) && <span className="pill bad">your file is a version/remix</span>}
+                  </span>
+                  <span />
+                  <span />
+                  <span className="s">stays a single — not on this album</span>
+                </div>
+              ))}
             </div>
           )}
 
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => apply.mutate(false)} disabled={busy || !fields.title.trim() || nothingPlaced}>
+          <div className="ws-actions">
+            <button className="btn" onClick={() => apply.mutate(false)} disabled={busy || !fields.title.trim() || nothingPlaced}>
               Keep together
-            </Button>
-            <Button onClick={() => apply.mutate(true)} disabled={busy || !fields.title.trim() || nothingPlaced}>
-              Save album
-            </Button>
+            </button>
+            <button className="btn g" onClick={() => apply.mutate(true)} disabled={busy || !fields.title.trim() || nothingPlaced}>
+              💾 Save album
+            </button>
           </div>
         </>
       )}
