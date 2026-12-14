@@ -34,3 +34,6 @@
 .bench .cov>img{width:100%;height:100%;object-fit:cover;display:block}
 .bench .btn:disabled{opacity:.45;cursor:default}
 .bench .ws-actions{display:flex;gap:8px;justify-content:flex-end;padding:8px 12px}
+/* the compare panel: its table scrolls inside its own half, and an empty cover box reads as empty */
+.bench .bottom>div:first-child{overflow:auto}
+.bench .cov.empty{background:#1a1411;border:1px dashed #3a2e25}

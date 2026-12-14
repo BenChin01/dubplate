@@ -12,6 +12,7 @@ import { Link } from "react-router"
 import { toast } from "sonner"
 import type { AlbumProposal, ClusterSummary } from "@shared/types"
 import { AlbumWorkspace } from "@/components/album-workspace"
+import { TagCompare } from "@/components/tag-compare"
 import { MusicBrainzDialog } from "@/components/track-decision"
 import { api } from "@/lib/api"
 import { cn } from "@/lib/utils"
@@ -240,6 +241,8 @@ export function AlbumBench() {
   const albumClusters = clusters.filter((c) => c.kind === "album")
   const [q, setQ] = useState("")
   const [pickedKey, setPickedKey] = useState<string | null>(null)
+  /** the track in the album being compared; cleared whenever another album is picked */
+  const [trackId, setTrackId] = useState<number | null>(null)
   const [running, setRunning] = useState(false)
   const [searching, setSearching] = useState<string | null>(null)
   const [status, setStatus] = useState<string | null>(null)
@@ -392,7 +395,10 @@ export function AlbumBench() {
               q={q}
               pickedKey={pickedKey}
               headingRef={kind === "set" ? setsRef : undefined}
-              onPick={(c) => setPickedKey(clusterKey(c))}
+              onPick={(c) => {
+                setPickedKey(clusterKey(c))
+                setTrackId(null)
+              }}
             />
           ))}
         </div>
@@ -410,15 +416,19 @@ export function AlbumBench() {
                 proposal={r.proposal}
                 searching={r.searching}
                 selected={pickedKey === clusterKey(r.cluster)}
-                onSelect={() => setPickedKey(clusterKey(r.cluster))}
+                onSelect={() => {
+                  setPickedKey(clusterKey(r.cluster))
+                  setTrackId(null)
+                }}
                 panelRef={panelRef}
               >
-                <AlbumWorkspace key={clusterKey(r.cluster)} target={{ ids: r.cluster.trackIds }} onSaved={refresh} />
+                <AlbumWorkspace key={clusterKey(r.cluster)} target={{ ids: r.cluster.trackIds }} onSaved={refresh} onSelectTrack={setTrackId} />
               </AlbumRow>
             ))
           )}
         </div>
       </div>
+      <TagCompare trackId={trackId} albumArtwork={pickedRow?.proposal?.artwork[0] ?? null} />
       {mbOpen && pickedAlbum && (
         <MusicBrainzDialog
           open
