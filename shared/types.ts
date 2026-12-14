@@ -1054,6 +1054,9 @@ export interface PlanItem {
   toDir: string
   /** the file changes name or folder */
   rename: boolean
+  /** the file's size and modified time when the plan was made, so the write can re-check it */
+  fileSize?: number
+  fileMtimeMs?: number
   /** set when the file moves into another library (an inbox feeding it) */
   toLibraryId?: number
   tags: ExistingTags

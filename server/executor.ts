@@ -18,6 +18,7 @@ import { placementLibraryId, settingsForLibrary } from "./library-settings"
 import { errorDetail } from "./logs"
 import { canonicalGenre } from "./genres"
 import { lyricsToEmbed, usableLyrics } from "./lyrics"
+import { samePlan } from "./plan-check"
 import { extFor, listedPlacement, metaFor, proposedFilename, targetFolder } from "./placement"
 import { eligibility, submitTracks } from "./acoustid-submit"
 import { enqueueJob } from "./jobs"
@@ -165,6 +166,9 @@ export function buildPlan(tracks: Track[], settings: Settings, opts: { tagsOnly?
       fromDir: relDirOf(lib, t.path),
       toDir: relDirOf(dest, toPath),
       rename,
+      // what the file was when the plan was made, so the write can check it hasn't changed by then
+      fileSize: t.size,
+      fileMtimeMs: t.mtimeMs,
       ...(inbox && dest ? { toLibraryId: dest.id } : {}),
       tags,
       tagChanges,
@@ -253,7 +257,24 @@ function changeLine(from: string, to: string, writes: { field: string; after: un
   return { message, detail }
 }
 
-export async function executePlan(items: PlanItem[], settings: Settings, opts: { dryRun: boolean; label?: string }, ctx: JobContext): Promise<string> {
+/**
+ * Whether a file is still exactly what the owner approved: its plan, rebuilt from
+ * the live database now, is the one they signed off, and the file on disk is
+ * still the size and modified time the plan was made from.
+ */
+async function stillApproved(approved: PlanItem, track: Track, ids: number[], settings: Settings): Promise<boolean> {
+  if (approved.fileSize === undefined || approved.fileMtimeMs === undefined) return false
+  const rebuilt = buildPlan(getTracks(ids), settings).find((p) => p.trackId === track.id)
+  if (!rebuilt || !samePlan([rebuilt], [approved])) return false
+  try {
+    const st = await fs.promises.stat(track.path)
+    return st.size === approved.fileSize && Math.round(st.mtimeMs) === Math.round(approved.fileMtimeMs)
+  } catch {
+    return false
+  }
+}
+
+export async function executePlan(items: PlanItem[], settings: Settings, opts: { dryRun: boolean; label?: string; expect?: PlanItem[] }, ctx: JobContext): Promise<string> {
   if (settings.safety.readOnly && !opts.dryRun) throw new Error("Read-only mode is on - switch it off in Settings to write to files")
   const batchId = randomUUID()
   const label = opts.label ?? "Cut"
@@ -261,12 +282,25 @@ export async function executePlan(items: PlanItem[], settings: Settings, opts: {
   ctx.setTotal(runnable.length)
   const changed: number[] = []
   const moved = new MoveTracker()
+  const skipped: string[] = []
+  // Each file's plan is rebuilt against the whole batch just before it's written.
+  const recheckIds = runnable.map((i) => i.trackId)
   for (const item of runnable) {
     if (ctx.signal.aborted) break
     const track = getTrack(item.trackId)
     if (!track) {
       ctx.tick(false)
       continue
+    }
+    // What the owner approved, checked again right before anything is written to this file.
+    if (opts.expect && !opts.dryRun) {
+      const approved = opts.expect.find((p) => p.trackId === track.id)
+      if (!approved || !(await stillApproved(approved, track, recheckIds, settings))) {
+        ctx.log("warn", `Skipped ${track.filename}: it isn't what you approved (changed, or not on the approved list) - nothing was written to it`, { trackId: track.id })
+        skipped.push(track.filename)
+        ctx.tick(false)
+        continue
+      }
     }
     const kind: Operation["kind"] = item.rename && item.tagChanges.length ? "rename+tag" : item.rename ? "rename" : "tag"
     const base = { batchId, trackId: track.id, kind, fromPath: item.fromPath, toPath: item.toPath, tagsAfter: item.tags, statusBefore: track.status, batchLabel: label }
@@ -351,6 +385,7 @@ export async function executePlan(items: PlanItem[], settings: Settings, opts: {
       ctx.tick(false)
     }
   }
+  if (skipped.length) ctx.log("warn", `Not written because they changed since you approved: ${skipped.join(", ")}`)
   if (!opts.dryRun) await moved.finish(settings, batchId, label, ctx)
   if (changed.length && !opts.dryRun) ctx.filesChanged()
   // Verified and corrected: their fingerprints can go to AcoustID.

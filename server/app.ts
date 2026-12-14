@@ -987,7 +987,8 @@ export function createApp() {
         const rebuilt = looked ? buildPlan(repo.getTracks(ids), settings) : plan
         // Words found while the job ran: there would be more to write than the owner saw, so stop.
         if (seen && !dryRun && !samePlan(rebuilt, seen)) throw new Error("What would be written changed (lyrics were found) - check it again.")
-        const batchId = await executePlan(rebuilt, settings, { dryRun }, ctx)
+        // Each file is re-checked just before it's written, against the plan the owner saw.
+        const batchId = await executePlan(rebuilt, settings, seen ? { dryRun, expect: seen } : { dryRun }, ctx)
         ctx.log("success", `${dryRun ? "Dry run" : "Batch"} ${batchId.slice(0, 8)} complete - ${ctx.job.done} ok, ${ctx.job.failed} failed`)
       })
     )
