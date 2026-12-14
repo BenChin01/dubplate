@@ -193,6 +193,10 @@ export default function AlbumsPage() {
                 </div>
                 {picked.kind === "unknown" ? (
                   <p className="text-muted-foreground text-sm">JARVIS will look these up one by one.</p>
+                ) : picked.kind === "set" ? (
+                  <p className="text-muted-foreground text-sm">
+                    A set, clash or tape: kept as its own recording, never put on an album.
+                  </p>
                 ) : (
                   <Button onClick={() => setDialog({ ids: picked.trackIds })}>
                     <HugeiconsIcon icon={Album02Icon} strokeWidth={2} data-icon="inline-start" />

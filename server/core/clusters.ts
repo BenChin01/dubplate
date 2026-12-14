@@ -1,8 +1,9 @@
 // clusters: group a library's files before anything is looked up online, the way
 // Picard's "Cluster" does. A folder is not an album - one folder can hold ten
 // thousand songs from hundreds of albums - so tracks are grouped by what their
-// own tags say: the album they name, the sets and clash tapes that are whole
-// recordings of their own, and everything else in one unknown heap. Tags only,
+// own tags say: the album artist and album they name, the sets and clash tapes
+// that are whole recordings of their own, and everything else in one unknown
+// heap. Nothing is lumped together without a clear sign. Tags only,
 // no database, no network.
 
 import { normArtist, normTitle } from "./normalize"
@@ -30,7 +31,8 @@ export interface Cluster {
   trackIds: number[]
 }
 
-/** A file this long is a whole set, clash or tape side, not one of an album's tracks. */
+/** A file this long is taken for a whole set, clash or tape side - but only when
+ *  nothing on the file itself names the album it belongs to. */
 export const SET_MIN_SECONDS = 1200
 
 /** A folder that holds sets and clash tapes rather than album tracks. */
@@ -38,37 +40,46 @@ const SET_DIR = /^(sets?|sound ?clash(es)?|tapes?|tape ?packs?)$/i
 /** A file named as a side of a set, as a clash or as a live set: "Side A", "Sound Clash", "Live Set". */
 const SET_NAME = /\b(side [ab]|sound ?clash|live set)\b/i
 
-/** Whether a file is a whole recording of its own: long enough to be one, kept
- *  in a folder of sets, or named as a side, a clash or a live set. */
+/** The album a file names, as written: "" when its album tag is blank or a placeholder. */
+function namedAlbum(t: ClusterInput): string {
+  const album = (t.tags.album ?? "").trim()
+  return !album || isPlaceholder("album", album) ? "" : album
+}
+
+const VARIOUS_ALBUM_ARTIST = /^(various(\s+artists)?|va|v\.a\.?)$/i
+
+/** Who a file credits its album to: the albumArtist tag, else the track's own
+ *  artist. "" when the file says nothing worth trusting: blank or a placeholder. */
+function creditedArtist(t: ClusterInput): string {
+  const albumArtist = (t.tags.albumArtist ?? "").trim()
+  // A compilation's own credit: "Various Artists" on the albumArtist tag is a real answer.
+  if (VARIOUS_ALBUM_ARTIST.test(albumArtist)) return albumArtist
+  const who = albumArtist || (t.tags.artist ?? "").trim()
+  return !who || isPlaceholder("artist", who) ? "" : who
+}
+
+/** Whether a file is a whole recording of its own: kept in a folder of sets, or
+ *  named as a side, a clash or a live set - always - or long enough to be one
+ *  while nothing on it names an album. */
 export function isSetFile(t: ClusterInput): boolean {
-  if (typeof t.duration === "number" && t.duration >= SET_MIN_SECONDS) return true
   for (const dir of (t.relDir ?? "").split(/[/\\]/)) if (SET_DIR.test(dir)) return true
-  return SET_NAME.test(t.fileName ?? "")
+  if (SET_NAME.test(t.fileName ?? "")) return true
+  // Length alone says nothing about which album a file belongs to, so it only
+  // makes a set when the file names no album of its own.
+  if (typeof t.duration === "number" && t.duration >= SET_MIN_SECONDS) return !namedAlbum(t)
+  return false
 }
 
 /** An album group on its way to being a Cluster. Everything the group says about
- *  itself "as written" is kept here, so the merge step never has to guess. */
+ *  itself "as written" is kept here, so nothing is ever guessed at later. */
 interface AlbumGroup {
   /** the cluster's key: "album:" + the album artist + "|" + the album */
   key: string
   /** the album as written on the first track to open the group */
   album: string
-  /** the album artist as written on the first track, null when there is none */
-  artist: string | null
-  /** normTitle of the album: what the various-artists merge weighs */
-  titleKey: string
-  /** where the first track sits, relative to the library root */
-  relDir: string
-  /** at least one track of this group carries an album artist of its own */
-  hasAlbumArtist: boolean
+  /** the album artist as written on the first track: the file says who, so we know */
+  artist: string
   trackIds: number[]
-}
-
-/** Album clusters that name the same album in the same folder. */
-interface AlbumBucket {
-  groups: AlbumGroup[]
-  /** the group that opened the bucket, whose album and folder name the merged cluster */
-  first: AlbumGroup
 }
 
 /** The last folder name of a relative path, null when there isn't one. */
@@ -79,11 +90,6 @@ function lastDir(relDir: string | undefined): string | null {
 }
 
 const compare = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base" })
-
-/** Whether these clusters are one various-artists compilation: more than one of
- *  them, no track carrying an album artist of its own, and - the buckets are
- *  gathered by album and folder already - all their tracks in the same folder. */
-const isVariousArtists = (groups: AlbumGroup[]) => groups.length > 1 && groups.every((g) => !g.hasAlbumArtist)
 
 export function clusterTracks(tracks: ClusterInput[]): Cluster[] {
   const sets = new Map<string, Cluster>()
@@ -101,47 +107,34 @@ export function clusterTracks(tracks: ClusterInput[]): Cluster[] {
       continue
     }
 
-    const album = (t.tags.album ?? "").trim()
-    if (album && !isPlaceholder("album", album)) {
-      const who = (t.tags.albumArtist ?? "").trim() || (t.tags.artist ?? "").trim()
-      const titleKey = normTitle(album)
-      const key = `album:${normArtist(who)}|${titleKey}`
-      const hasAlbumArtist = !!(t.tags.albumArtist ?? "").trim()
-      const group = albums.get(key)
-      if (group) {
-        group.trackIds.push(t.id)
-        if (hasAlbumArtist) group.hasAlbumArtist = true
-      } else {
-        albums.set(key, { key, album, artist: who || null, titleKey, relDir: t.relDir ?? "", hasAlbumArtist, trackIds: [t.id] })
+    const album = namedAlbum(t)
+    if (album) {
+      const who = creditedArtist(t)
+      // Nobody trustworthy to credit for it, so it's no one's album: the heap.
+      if (!who) {
+        unknown.push(t.id)
+        continue
       }
+      const key = `album:${normArtist(who)}|${normTitle(album)}`
+      const group = albums.get(key)
+      if (group) group.trackIds.push(t.id)
+      else albums.set(key, { key, album, artist: who, trackIds: [t.id] })
       continue
     }
 
     unknown.push(t.id)
   }
 
-  const buckets = new Map<string, AlbumBucket>()
-  for (const g of albums.values()) {
-    const known = buckets.get(`${g.titleKey}\u0000${g.relDir}`)
-    if (known) known.groups.push(g)
-    else buckets.set(`${g.titleKey}\u0000${g.relDir}`, { groups: [g], first: g })
-  }
-
-  const albumClusters: Cluster[] = []
-  for (const b of buckets.values()) {
-    if (isVariousArtists(b.groups)) {
-      // One compilation, no one artist to credit.
-      albumClusters.push({
-        key: `album:various|${b.first.titleKey}|${b.first.relDir}`,
-        kind: "album",
-        artist: null,
-        album: b.first.album,
-        trackIds: b.groups.flatMap((g) => g.trackIds),
-      })
-      continue
-    }
-    for (const g of b.groups) albumClusters.push({ key: g.key, kind: "album", artist: g.artist, album: g.album, trackIds: g.trackIds })
-  }
+  // Album clusters are only ever keyed by the album artist and the album. Two
+  // artists naming one album stay two clusters: a real compilation says
+  // "Various Artists" as its album artist, and that already groups it.
+  const albumClusters: Cluster[] = [...albums.values()].map((g) => ({
+    key: g.key,
+    kind: "album" as const,
+    artist: g.artist,
+    album: g.album,
+    trackIds: g.trackIds,
+  }))
   albumClusters.sort((a, b) => compare(a.artist ?? "", b.artist ?? "") || compare(a.album ?? "", b.album ?? ""))
 
   const setClusters = [...sets.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))

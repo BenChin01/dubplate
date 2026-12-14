@@ -33,6 +33,16 @@ describe("clusterTracks", () => {
     expect(out[0].trackIds).toHaveLength(2)
   })
 
+  it("keeps a Various Artists compilation as one album", () => {
+    const out = clusterTracks([
+      track({ tags: { artist: "A", albumArtist: "Various Artists", album: "Garage Classics" } }),
+      track({ tags: { artist: "B", albumArtist: "Various Artists", album: "Garage Classics" } }),
+    ])
+    expect(out).toHaveLength(1)
+    expect(out[0].kind).toBe("album")
+    expect(out[0].artist).toBe("Various Artists")
+  })
+
   it("lets the album artist win over the track artist", () => {
     const out = clusterTracks([
       track({ tags: { artist: "A", albumArtist: "Various DJ", album: "Mix" } }),
@@ -42,26 +52,37 @@ describe("clusterTracks", () => {
     expect(out[0].artist).toBe("Various DJ")
   })
 
-  it("merges a various-artists compilation in one folder", () => {
-    const a = track({ tags: { artist: "A", album: "Garage Classics" } })
-    const b = track({ tags: { artist: "B", album: "Garage Classics" } })
-    const out = clusterTracks([a, b])
-    expect(out).toHaveLength(1)
-    expect(out[0].artist).toBeNull()
-    expect(out[0].key.startsWith("album:various|")).toBe(true)
-    expect(out[0].trackIds).toEqual([a.id, b.id])
-  })
-
-  it("does not merge a compilation spread over different folders", () => {
+  it("keeps two different artists naming one album apart", () => {
     const out = clusterTracks([
-      track({ relDir: "One", tags: { artist: "A", album: "Garage Classics" } }),
-      track({ relDir: "Two", tags: { artist: "B", album: "Garage Classics" } }),
+      track({ tags: { artist: "A", album: "Greatest Hits" } }),
+      track({ tags: { artist: "B", album: "Greatest Hits" } }),
     ])
     expect(out).toHaveLength(2)
+    expect(out.every((c) => c.kind === "album")).toBe(true)
+    expect(out.map((c) => c.artist).sort()).toEqual(["A", "B"])
+    expect(out.some((c) => c.key.startsWith("album:various|"))).toBe(false)
   })
 
-  it("makes a very long file a set even with an album tag", () => {
-    const out = clusterTracks([track({ duration: 3600, tags: { artist: "Giggs", album: "Landlord" } })])
+  it("puts a track naming an album but no artist in the unknown heap", () => {
+    const out = clusterTracks([
+      track({ tags: { album: "Greatest Hits" } }),
+      track({ tags: { album: "Greatest Hits" } }),
+    ])
+    expect(out.some((c) => c.kind === "album")).toBe(false)
+    expect(out).toHaveLength(1)
+    expect(out[0].kind).toBe("unknown")
+    expect(out[0].trackIds).toHaveLength(2)
+  })
+
+  it("keeps a very long file in its album cluster when the file names an album", () => {
+    const out = clusterTracks([track({ duration: 1500, tags: { artist: "Burial", album: "Untrue" } })])
+    expect(out).toHaveLength(1)
+    expect(out[0].kind).toBe("album")
+    expect(out[0].artist).toBe("Burial")
+  })
+
+  it("makes a very long file with nothing on it a set", () => {
+    const out = clusterTracks([track({ duration: 3600, tags: {} })])
     expect(out).toHaveLength(1)
     expect(out[0].kind).toBe("set")
   })
