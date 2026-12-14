@@ -5,14 +5,33 @@
 
 import type { ClusterSummary, TrackStatus } from "../shared/types"
 import { clusterTracks, type ClusterInput } from "./core/clusters"
-import { getDb, parseJson } from "./db"
+import { getDb, parseJson, type Db } from "./db"
 import { listLibraries } from "./repo"
 
 /** What a file says about itself; nothing else is read. */
 type Row = { id: number; library_id: number; rel_dir: string; filename: string; duration: number | null; status: TrackStatus; tags_json: string | null }
 
+/**
+ * The tracks change rarely and this list is asked for on every view, so the last
+ * answer is kept against the database it came from and a cheap fingerprint of the
+ * rows behind it: how many there are, the newest id, when one last changed, and
+ * how much tag text there is (updated_at only has second resolution, so it can't
+ * be the whole story). The files are read again only when that differs.
+ */
+let cache: { on: Db; fingerprint: string; out: ClusterSummary[] } | null = null
+
+function fingerprint(db: Db): string {
+  const r = db
+    .prepare(`SELECT count(*) AS n, max(id) AS m, max(updated_at) AS u, coalesce(sum(length(tags_json)), 0) AS t FROM tracks WHERE missing = 0 AND aside_json IS NULL`)
+    .get() as { n: number; m: number | null; u: string | null; t: number }
+  return `${r.n}:${r.m ?? 0}:${r.u ?? ""}:${r.t}`
+}
+
 export function listClusters(): ClusterSummary[] {
-  const rows = getDb()
+  const db = getDb()
+  const fp = fingerprint(db)
+  if (cache && cache.on === db && cache.fingerprint === fp) return cache.out
+  const rows = db
     .prepare(`SELECT id, library_id, rel_dir, filename, duration, status, tags_json FROM tracks WHERE missing = 0 AND aside_json IS NULL`)
     .all() as Row[]
   const libraries = new Map(listLibraries().map((l) => [l.id, l.name]))
@@ -40,5 +59,6 @@ export function listClusters(): ClusterSummary[] {
       out.push({ libraryId, library, key: c.key, kind: c.kind, artist: c.artist, album: c.album, tracks: c.trackIds.length, trackIds: c.trackIds, ...counts })
     }
   }
+  cache = { on: db, fingerprint: fp, out }
   return out
 }

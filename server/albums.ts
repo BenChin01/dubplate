@@ -350,7 +350,12 @@ export async function proposeAlbum(ids: number[], settings: Settings, opts: { op
   if (!tracks.length) throw new Error("Pick the tracks of the album")
   const folder = recordFolder(tracks[0].relDir)
   const { options } = albumOptions(tracks, folder)
-  const chosen = options.find((o) => o.key === opts.option) ?? options[0] ?? null
+  // A compilation-like option (a label sampler, a DJ mix, someone else's mixtape) is
+  // only ever taken when a person names it by hand. Otherwise nothing is chosen: the
+  // screen offers no release and Save stays disabled, rather than putting a song on a
+  // compilation (see compilationLike).
+  const first = options[0]?.compilation ? null : (options[0] ?? null)
+  const chosen = opts.option === undefined ? first : options.find((o) => o.key === opts.option) ?? first
   let release: AlbumRelease | null = null
   let ref = opts.release === undefined ? (chosen?.release ?? null) : opts.release
   // No hit named the release: look the album up on MusicBrainz by its name and artist.
@@ -366,7 +371,8 @@ export async function proposeAlbum(ids: number[], settings: Settings, opts: { op
   const trackGenre = mode(tracks.map((t) => reading(t)?.genre ?? "").filter(Boolean), (g) => g.toLowerCase())
   const genre = various ? undefined : release?.genres.length ? genreCase(release.genres[0]) : trackGenre?.value
   const years = tracks.map((t) => reading(t)?.year).filter((y): y is number => !!y)
-  const title = release?.title ?? chosen?.title ?? (folderTitle(folder) || "")
+  // Nothing chosen: no album name either, so there's nothing to save.
+  const title = chosen ? release?.title ?? chosen.title ?? (folderTitle(folder) || "") : ""
   const lock = tracks.every((t) => t.albumLock && t.albumLock.title === tracks[0].albumLock?.title) ? tracks[0].albumLock : null
   return {
     libraryId: tracks[0].libraryId,
